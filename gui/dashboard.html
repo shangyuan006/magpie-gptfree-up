@@ -102,8 +102,8 @@
 
         <div class="options-panel">
           <label class="proxy-label" for="proxyInput">
-            <span>HTTP(S) 代理（可选）</span>
-            <input id="proxyInput" type="url" spellcheck="false" autocomplete="off" placeholder="例如 http://127.0.0.1:7890（留空时自动检测常见本地代理或直连）">
+            <span>代理地址（可选，支持 http(s) / socks5(h) 及账密）</span>
+            <input id="proxyInput" type="text" spellcheck="false" autocomplete="off" placeholder="如 http://host.docker.internal:7890 或 socks5://user:pass@host:1080（留空沿用已保存代理/环境变量）">
           </label>
           <label class="consent"><input type="checkbox" id="consent"> <span>我确认这些账号由我本人持有或已获授权管理。</span></label>
           <div class="actions">
@@ -177,7 +177,7 @@
 
         <div class="pool-toolbar">
           <div id="poolSummary" class="pool-summary">加载中…</div>
-          <input id="poolProxyInput" type="url" class="pool-proxy" spellcheck="false" autocomplete="off" aria-label="刷新用代理地址" placeholder="刷新代理（可选）如 http://127.0.0.1:7890">
+          <input id="poolProxyInput" type="text" class="pool-proxy" spellcheck="false" autocomplete="off" aria-label="刷新用代理地址" placeholder="刷新代理（可选）支持 http(s)/socks5，留空沿用已保存代理">
         </div>
 
         <div class="filter-bar">
@@ -215,7 +215,7 @@
         <p class="muted tiny">实时读取号池各账号在 ChatGPT Web 端的 <code>image_gen</code> 生图剩余额度及本机调用统计；未检测或查询失败时如实展示状态，绝不伪造数值。</p>
         <div class="pool-toolbar">
           <div id="statsMeta" class="pool-summary">加载中…</div>
-          <input id="statsProxyInput" type="url" class="pool-proxy" spellcheck="false" autocomplete="off" aria-label="额度检测代理地址" placeholder="检测代理（可选）如 http://127.0.0.1:7890">
+          <input id="statsProxyInput" type="text" class="pool-proxy" spellcheck="false" autocomplete="off" aria-label="额度检测代理地址" placeholder="检测代理（可选）支持 http(s)/socks5，留空沿用已保存代理">
         </div>
         <div class="stats-grid" id="statsCards" aria-label="额度统计概览">
           <article class="stat-card">

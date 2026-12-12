@@ -444,6 +444,24 @@
       setPoolBusyState(false);
     }
   }
+  const pendingConfirmTimers = new Map();
+  function requireInlineConfirm(buttonEl, key, confirmLabel, defaultLabel, hintMessage) {
+    if (pendingConfirmTimers.has(key)) {
+      clearTimeout(pendingConfirmTimers.get(key));
+      pendingConfirmTimers.delete(key);
+      if (buttonEl) buttonEl.textContent = defaultLabel;
+      return true;
+    }
+    if (buttonEl) buttonEl.textContent = confirmLabel;
+    notice(hintMessage);
+    const timer = setTimeout(() => {
+      pendingConfirmTimers.delete(key);
+      if (buttonEl) buttonEl.textContent = defaultLabel;
+    }, 6000);
+    pendingConfirmTimers.set(key, timer);
+    return false;
+  }
+
   async function pruneInvalidAccounts() {
     if (poolBusy || busy) return;
     const accounts = Array.isArray(lastPoolSnapshot?.accounts) ? lastPoolSnapshot.accounts : [];
@@ -452,7 +470,13 @@
       notice("当前号池没有无 Token 或损坏的死号（过期账号支持自动续期，无需清理）");
       return;
     }
-    if (!confirm(`确认从本地号池一键清理 ${deadCount} 个无可用 Token 的死号？`)) return;
+    if (!requireInlineConfirm(
+      $("pruneInvalidBtn"),
+      "prune",
+      `确认清理 (${deadCount})`,
+      "清理死号",
+      `请 6 秒内再次点击按钮，确认从本地号池移除 ${deadCount} 个无可用 Token 的死号`,
+    )) return;
     setPoolBusyState(true);
     try {
       const res = await api("remove-batch", { mode: "invalid" });
@@ -466,12 +490,43 @@
   }
   async function exportCpaNow() {
     if (poolBusy || busy) return;
-    if (!confirm("导出会生成包含明文 access_token 的 ZIP，保存到本机号池目录的 exports/ 下。继续？")) return;
+    if (!requireInlineConfirm(
+      $("exportCpa"),
+      "exportCpa",
+      "确认导出明文 ZIP",
+      "导出到 CPA",
+      "提示：导出会生成包含明文 access_token 的 ZIP（保存到 exports/ 并清理 24h 前旧包）。请 6 秒内再次点击确认导出",
+    )) return;
     setPoolBusyState(true);
     try {
       const res = await api("export/cpa", {});
-      if (res.warning) notice(res.warning, true);
-      else notice(`已导出 ${res.accounts} 个账号到 ${res.path}` +
+      if (res.warning) {
+        notice(res.warning, true);
+        return;
+      }
+      let downloaded = false;
+      if (res.downloadToken) {
+        try {
+          const dl = await fetch("api/export/cpa/download?token=" + encodeURIComponent(res.downloadToken), {
+            credentials: "omit",
+            headers: { "X-GPTFree-Session": session },
+          });
+          if (dl.ok) {
+            const blob = await dl.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = res.filename || "gptfree-cpa.zip";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10_000);
+            downloaded = true;
+          }
+        } catch {}
+      }
+      const dockerHint = res.inDocker ? "（Docker 可通过挂载卷或 docker cp 获取）" : "";
+      notice(`已导出 ${res.accounts} 个账号${downloaded ? "并触发浏览器下载，" : "到 "}${res.path}${dockerHint}` +
         (res.skipped ? `（跳过 ${res.skipped} 个）` : "") +
         (res.webOnly ? `；${res.webOnly} 个 Platform Web token 无法用于 CPA，已跳过` : ""));
     } catch (error) {
@@ -1171,6 +1226,12 @@
     $("sweepInterval").value = String(settings.sweep.intervalMinutes);
     $("sweepStale").value = String(settings.sweep.staleAfterMinutes);
     $("sweepHint").textContent = sweepHintText(settings, data.sweep);
+    if (data.proxyDisplay) {
+      const hint = `已保存代理：${data.proxyDisplay}（留空沿用；输入新地址可覆盖）`;
+      for (const id of ["proxyInput", "poolProxyInput", "statsProxyInput"]) {
+        if ($(id)) $(id).placeholder = hint;
+      }
+    }
     const strategy = (data.strategies || []).find((s) => s.id === settings.rotation.strategy);
     $("policyHint").textContent = strategy
       ? `当前生效：${strategy.name}（换号软阈值 ${softPct}%）。${settings.rotation.skipRateLimited ? "限流账号自动排到队尾。" : "注意：已关闭跳过限流账号，耗尽额度的账号仍可能被尝试。"}`
@@ -1485,9 +1546,13 @@
         hidden("oauthResult", true);
         if ($("oauthStart")) { $("oauthStart").disabled = false; $("oauthStart").textContent = "重新生成链接"; }
         if (statusEl) {
-          statusEl.textContent = st.callbackListening
-            ? "等待浏览器完成授权（本地回调 127.0.0.1:1455 已就绪；也可以复制链接到任意浏览器登录）…"
-            : "提示：1455 端口被占用或保留。请打开或复制上方链接在浏览器登录后，将跳转后的完整地址粘贴到下方提交。";
+          if (st.inDocker || st.headless) {
+            statusEl.textContent = "Docker / 远程浏览器模式：容器内 127.0.0.1:1455 无法直收本机回调。请点「打开网页授权」或「复制链接」登录后，将浏览器跳转后的完整地址栏 URL 粘贴到下方提交。";
+          } else {
+            statusEl.textContent = st.callbackListening
+              ? "等待浏览器完成授权（本地回调 127.0.0.1:1455 已就绪；也可以复制链接到任意浏览器登录）…"
+              : "提示：1455 端口被占用或保留。请打开或复制上方链接在浏览器登录后，将跳转后的完整地址粘贴到下方提交。";
+          }
         }
       } else if (st.state === "exchanging") {
         hidden("oauthWaitingArea", false);
@@ -1523,6 +1588,9 @@
       try {
         const st = await api("oauth/status");
         renderOAuthState(st);
+        if ((st.state === "waiting" || st.state === "exchanging") && !oauthPollTimer) {
+          oauthPollTimer = setInterval(() => { void pollOAuthStatus(); }, 1200);
+        }
       } catch {}
     }
     async function startWebOAuth() {
@@ -1610,7 +1678,7 @@
     });
     function refreshOnReturn() {
       loadPendingDraft();
-      if (oauthPollTimer) void pollOAuthStatus();
+      void pollOAuthStatus();
       if (!busy && !poolBusy && Date.now() - lastPoolRefreshAt > 2500) {
         void loadPool();
       }
@@ -1643,6 +1711,8 @@
     setBusy(false);
     loadPendingDraft();
     loadPool();
+    loadPolicy();
+    void pollOAuthStatus();
     status();
   }
   setup();

@@ -15,8 +15,18 @@ import { readAutoRefreshSettings, startAutoRefresh } from "./lib/auto-refresh.mj
 let sharedClient = null;
 let sharedConnector = null;
 let sharedActiveKey = null;
+let sharedGuiPort = GUI_PORT;
 let autoRefresh = null;
 let guiRetry = null;
+
+async function readSavedProxy() {
+  try {
+    const s = await readAutoRefreshSettings();
+    return typeof s?.proxy === "string" ? s.proxy : "";
+  } catch {
+    return "";
+  }
+}
 
 function ensurePoolConnector(ctx) {
   if (typeof ctx?.magpie?.account === "function") {
@@ -44,6 +54,7 @@ export const GPTFreeGuiPlugin = async (ctx, options) => {
   const port = Number(raw);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535)
     throw new Error("GPT号池 GUI: invalid service port");
+  sharedGuiPort = port;
   const connection = ensurePoolConnector(ctx) || createPoolConnector(ctx.client);
   // The GUI port is normally held by the previous host, which is still
   // shutting down: a host restart overlaps the two for a moment, and an
@@ -146,7 +157,7 @@ export const GPTFreePoolPlugin = async (ctx = {}) => {
           activeKey: () => (sharedActiveKey ? sharedActiveKey() : ""),
         }),
         nativeImportMethod({
-          ...(connector ? { server: () => startGuiServer({ port: GUI_PORT, onPoolChange: () => sharedConnector?.sync() }) } : {}),
+          ...(connector ? { server: () => startGuiServer({ port: sharedGuiPort, onPoolChange: () => sharedConnector?.sync() }) } : {}),
           syncPool: () => sharedConnector?.sync(),
           claimSlotKey: (slot, key) => sharedConnector?.claimKey(slot, key),
           activeKey: () => (sharedActiveKey ? sharedActiveKey() : ""),
@@ -159,7 +170,10 @@ export const GPTFreePoolPlugin = async (ctx = {}) => {
         return {
           baseURL: CODEX_BASE,
           apiKey: POOL_MARKER,
-          fetch: (input, init) => poolFetch(input, init, { preferredSlot }),
+          fetch: async (input, init) => {
+            const proxy = await readSavedProxy();
+            return poolFetch(input, init, { preferredSlot, proxy });
+          },
         };
       },
     },
@@ -167,7 +181,8 @@ export const GPTFreePoolPlugin = async (ctx = {}) => {
       id: POOL_PROVIDER,
       async models(_provider, { auth } = {}) {
         if (auth?.type !== "api") return {};
-        return discoverPoolModels({ preferredSlot: slotFromAuth(auth) });
+        const proxy = await readSavedProxy();
+        return discoverPoolModels({ preferredSlot: slotFromAuth(auth), proxy });
       },
     },
   };

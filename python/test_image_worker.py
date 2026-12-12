@@ -623,6 +623,41 @@ class ImageWorkerUnitTests(unittest.TestCase):
             pool.close_all()
         self.assertEqual(len(closed), 5)
 
+    def test_daemon_drains_oversized_line_without_desynchronizing_next_request(self) -> None:
+        import io
+        from unittest import mock
+
+        oversized = (b'{"id":"big1","payload":{"action":"invalid_probe","pad":"' + b"x" * 200 + b'"}}\n')
+        normal = b'{"id":"ok2","payload":{"action":"invalid_probe"}}\n'
+        fake_stdin = mock.Mock()
+        fake_stdin.buffer = io.BytesIO(oversized + normal)
+        out_buf = io.BytesIO()
+        fake_stdout = mock.Mock()
+        fake_stdout.buffer = out_buf
+
+        with (
+            mock.patch.object(image_worker, "MAX_STDIN_BYTES", 80),
+            mock.patch.object(image_worker.sys, "stdin", fake_stdin),
+            mock.patch.object(image_worker.sys, "stdout", fake_stdout),
+        ):
+            image_worker.run_daemon_loop()
+
+        lines = [json.loads(line) for line in out_buf.getvalue().decode("utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0]["id"], "big1")
+        self.assertEqual(lines[0]["http_status"], 413)
+        self.assertEqual(lines[0]["error_code"], "payload_too_large")
+        self.assertEqual(lines[1]["id"], "ok2")
+        self.assertEqual(lines[1]["error_code"], "invalid_request")
+
+    def test_auth_and_sentinel_never_disable_tls_verification(self) -> None:
+        root = Path(__file__).resolve().parent
+        auth_src = (root / "auth_worker.py").read_text(encoding="utf-8")
+        sentinel_src = (root / "utils" / "sentinel.py").read_text(encoding="utf-8")
+        self.assertNotIn('"verify": False', auth_src)
+        self.assertNotIn("verify=False", auth_src)
+        self.assertNotIn("verify=False", sentinel_src)
+
 
 if __name__ == "__main__":
     unittest.main()

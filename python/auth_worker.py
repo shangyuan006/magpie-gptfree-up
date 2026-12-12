@@ -72,22 +72,41 @@ def get_totp(secret: str) -> str:
     return f"{code:06d}"
 
 
+def _resolve_tls_verify() -> bool | str:
+    """Always verify TLS certificates; allow an explicit custom CA bundle path."""
+    for env_key in ("MAGPIE_GPTFREE_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE"):
+        val = os.environ.get(env_key, "").strip()
+        if val and os.path.isfile(val):
+            return val
+    return True
+
+
 def resolve_proxy(custom_proxy: str = "") -> str:
-    """Resolve proxy like the DSH worker: explicit value then environment/system."""
+    """Resolve explicit or environment proxy without unsafe local port probing by default."""
     if custom_proxy and str(custom_proxy).strip():
         return str(custom_proxy).strip()
-    for env_key in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
+    for env_key in (
+        "MAGPIE_GPTFREE_PROXY",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "all_proxy",
+    ):
         val = os.environ.get(env_key, "").strip()
         if val:
             return val
-    # Check if common local proxy ports are listening
-    import socket
-    for port in (7890, 7897, 10809, 10808):
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.15):
-                return f"http://127.0.0.1:{port}"
-        except OSError:
-            continue
+    # Only probe common loopback proxy ports when explicitly opted in.
+    # Silent probing is unsafe for credentials and breaks/stalls inside Docker containers.
+    if os.environ.get("MAGPIE_GPTFREE_AUTO_LOCAL_PROXY", "").strip() == "1":
+        import socket
+        for port in (7890, 7897, 10809, 10808):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.15):
+                    return f"http://127.0.0.1:{port}"
+            except OSError:
+                continue
     return ""
 
 
@@ -106,7 +125,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
     platform_oauth_redirect_uri = "https://platform.openai.com/auth/callback"
     user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
 
-    session_kwargs = {"impersonate": "chrome110", "verify": False}
+    session_kwargs = {"impersonate": "chrome110", "verify": _resolve_tls_verify()}
     proxy_url = resolve_proxy(proxy)
     if proxy_url:
         session_kwargs["proxy"] = proxy_url

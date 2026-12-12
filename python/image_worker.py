@@ -251,19 +251,36 @@ class ConversationState:
     turn_use_case: str = ""
 
 
+def _resolve_tls_verify() -> bool | str:
+    for env_key in ("MAGPIE_GPTFREE_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE"):
+        val = os.environ.get(env_key, "").strip()
+        if val and os.path.isfile(val):
+            return val
+    return True
+
+
 def resolve_proxy(custom_proxy: str = "") -> str:
     if custom_proxy and str(custom_proxy).strip():
         return str(custom_proxy).strip()
-    for env_key in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
+    for env_key in (
+        "MAGPIE_GPTFREE_PROXY",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "all_proxy",
+    ):
         val = os.environ.get(env_key, "").strip()
         if val:
             return val
-    for port in (7890, 7897, 10809, 10808):
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.15):
-                return f"http://127.0.0.1:{port}"
-        except OSError:
-            continue
+    if os.environ.get("MAGPIE_GPTFREE_AUTO_LOCAL_PROXY", "").strip() == "1":
+        for port in (7890, 7897, 10809, 10808):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.15):
+                    return f"http://127.0.0.1:{port}"
+            except OSError:
+                continue
     return ""
 
 
@@ -1007,7 +1024,7 @@ class OpenAIWebImageClient:
                     error_code="dependencies_missing",
                 )
             self.proxy_url = resolve_proxy(proxy)
-            session_kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": True}
+            session_kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": _resolve_tls_verify()}
             if self.proxy_url:
                 session_kwargs["proxy"] = self.proxy_url
             self.session = requests.Session(**session_kwargs)
@@ -1862,7 +1879,7 @@ class OpenAIWebImageClient:
                 dl_headers["Referer"] = self.base_url + "/"
 
             if self._owns_session and requests is not None:
-                dl_kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": True}
+                dl_kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": _resolve_tls_verify()}
                 if getattr(self, "proxy_url", ""):
                     dl_kwargs["proxy"] = self.proxy_url
                 dl_session = requests.Session(**dl_kwargs)
@@ -2310,7 +2327,7 @@ class WorkerSessionPool:
             else:
                 if requests is None:
                     return None
-                kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": True}
+                kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": _resolve_tls_verify()}
                 if resolved_proxy:
                     kwargs["proxy"] = resolved_proxy
                 sess = requests.Session(**kwargs)
@@ -2355,6 +2372,21 @@ class WorkerSessionPool:
                 pass
 
 
+def _drain_oversized_line(stream: Any, first_chunk: bytes) -> None:
+    """Consume remaining bytes of an oversized NDJSON line until newline/EOF so framing stays aligned."""
+    if first_chunk.endswith(b"\n"):
+        return
+    while True:
+        more = stream.readline(65536)
+        if not more or more.endswith(b"\n"):
+            break
+
+
+def _extract_req_id_prefix(raw_bytes: bytes) -> str:
+    m = re.search(rb'"id"\s*:\s*"([A-Za-z0-9_-]{1,64})"', raw_bytes[:256])
+    return m.group(1).decode("ascii", errors="ignore") if m else ""
+
+
 def run_daemon_loop(session_pool: Optional[WorkerSessionPool] = None) -> None:
     pool = session_pool or WorkerSessionPool()
     try:
@@ -2363,8 +2395,10 @@ def run_daemon_loop(session_pool: Optional[WorkerSessionPool] = None) -> None:
             if not raw_line:
                 break
             if len(raw_line) > MAX_STDIN_BYTES:
+                req_id = _extract_req_id_prefix(raw_line)
+                _drain_oversized_line(sys.stdin.buffer, raw_line)
                 err_out = {
-                    "id": "",
+                    **({"id": req_id} if req_id else {}),
                     "ok": False,
                     "http_status": 413,
                     "error_code": "payload_too_large",

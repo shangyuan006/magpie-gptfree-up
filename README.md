@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.7.0-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.7.1-a36207)](./package.json)
 
 ---
 
@@ -42,7 +42,7 @@
 打开 Magpie，点顶部 **「插件」** → 切到 **「发现」** → 在最底部的输入框里填入仓库地址：
 
 ```
-https://github.com/yang0/magpie-gptfree
+https://github.com/shangyuan006/magpie-gptfree-up
 ```
 
 点右边的 **「安装」**，稍等几秒搞定。
@@ -50,7 +50,7 @@ https://github.com/yang0/magpie-gptfree
 ![在 Magpie 插件页填入 GitHub 仓库地址一键安装](docs/images/install-plugin.jpg)
 
 > [!TIP]
-> 简写 `github:yang0/magpie-gptfree` 同样可以被识别，填哪一个都行。
+> 简写 `github:shangyuan006/magpie-gptfree-up` 同样可以被识别，填哪一个都行（本仓库基于 `yang0/magpie-gptfree` 与 `Linon419/magpie-gptfree` 二开加固，面向 Magpie Docker 与日常使用场景）。
 
 ### 第 2 步：导入账号
 
@@ -177,6 +177,60 @@ https://github.com/yang0/magpie-gptfree
 - **token 用量是估算值**：网页端不返回用量，插件按中日韩文字每字 1 token、其他字符每 4 个 1 token 估算。
 - **GPT号池页面端口**：固定为 37986。被旧进程占用时插件照常加载，页面会在后台按 2 秒起、最长 60 秒的间隔重试，端口释放后自动恢复。
 - **限流冷却**：被 429 的账号会暂时排到最后，冷却时间保存在 `~/.magpie-gptfree/text-cooldowns.json`，插件重启后仍然有效。
+
+## Magpie Docker 部署指南
+
+在无头 Linux Docker 容器中运行 Magpie（通过浏览器访问 Magpie Web）时，推荐按以下配置部署：
+
+1. **持久化数据卷（统一目录）**
+   - 插件全部落盘文件（`pool.enc.json`、`master.key`、`gui-sessions.json`、`pool-settings.json`、`pool-stats.json`、`auto-refresh.json`、`text-cooldowns.json`、`magpie-slots.json`、`pool-events.jsonl`、`exports/`、`python-venv/`）均位于 `MAGPIE_GPTFREE_HOME`（默认 `~/.magpie-gptfree`）。
+   - 建议在 `docker-compose.yml` 中显式挂载目录并设置非 root 写权限：
+     ```yaml
+     services:
+       magpie:
+         init: true # 防止无 PID 1 回收导致 Python 子进程残留僵尸进程
+         environment:
+           MAGPIE_GPTFREE_HOME: /data/gptfree
+           # 代理支持 http(s):// 与 socks5(h)://，也支持带账密代理与 NO_PROXY
+           MAGPIE_GPTFREE_PROXY: http://host.docker.internal:7890
+           NO_PROXY: localhost,127.0.0.1,::1
+           # 可选：若镜像构建阶段已预装 curl_cffi，可直连该解释器跳过首次建 venv
+           # MAGPIE_GPTFREE_PYTHON: /opt/gptfree-venv/bin/python
+           # 可选：自定义并发常驻 Python Worker 数量（默认均为 1 控内存，最大 4）
+           # MAGPIE_GPTFREE_IMAGE_WORKERS: "2"
+           # MAGPIE_GPTFREE_TEXT_WORKERS: "2"
+           # 可选：自定义 TLS CA 证书路径（默认严格开启 verify=True）
+           # MAGPIE_GPTFREE_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+         volumes:
+           - ./gptfree-data:/data/gptfree
+     ```
+2. **Python 依赖**
+   - 镜像内安装 `python3` 与 `python3-venv`（Debian/Ubuntu：`apt-get install -y python3 python3-venv`）；若提前在镜像中装好 `curl_cffi` 并指向 `MAGPIE_GPTFREE_PYTHON`，插件将直接复用该解释器，无需联网初始化 venv。
+3. **远程浏览器下的 OAuth 授权**
+   - 容器内的 `127.0.0.1:1455` 无法接收你本机浏览器的自动回调。在左侧菜单「GPT号池」点击 **生成授权链接 → 复制链接** 到本机浏览器完成登录，当浏览器跳转到 `http://localhost:1455/auth/callback?code=...&state=...`（显示无法访问属正常现象）时，复制地址栏完整 URL 粘贴回插件提交即可。
+4. **CPA 导出与自动清理**
+   - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
+
+## 更新日志
+
+### v0.7.1（Magpie Docker 适配、安全加固与全链路稳定性优化）
+
+- **安全加固**：
+  - 收紧本地 GUI 服务的 `Origin: null` CORS 与 PNA 响应头，仅对 `/api/*` 放行，`/ui` 与 `/assets/*` 不再暴露跨域读取（兼容 Magpie Desktop 与 Magpie Web）；
+  - 恢复 `python/auth_worker.py` 与 `python/utils/sentinel.py` 的默认 TLS 证书校验（`verify=True`），支持 `MAGPIE_GPTFREE_CA_BUNDLE` 自定义 CA；默认关闭 Python 对 `127.0.0.1` 常见代理端口的静默盲扫（可通过 `MAGPIE_GPTFREE_AUTO_LOCAL_PROXY=1` 显式开启）。
+- **零依赖全链路代理统一**：
+  - 新增 `lib/http-proxy.mjs`，零第三方依赖支持 `http(s)://`、`socks5(h)://` 及带账密代理、`MAGPIE_GPTFREE_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`，并完整修复 HTTPS 代理建连与 Abort 句柄销毁；
+  - 打通 `verifyAccessToken`、`discoverPoolModels`、Codex `/responses` 转发、`reauthenticate`、定时巡检 `startSweeper`、`pip install` 与 Provider 入口的代理透传；修复刷新页面后空代理框静默清空已保存代理的问题。
+- **核心防丢号与调度修复**：
+  - 修复 OAuth `refresh_token` 续期顺序：换出新令牌后先持久化落盘再验活，防止轮换 RT 因瞬时校验或代理故障永久失效；
+  - 修复 Plus/Team/Pro 等无生图上限账号（`has_image_limit=false`）被误判为 0 额度并永久限流的问题；
+  - 修复 `discoverPoolModels` 的 `probe.status` 判定、Web-only 池全量重登风暴以及混合池丢失 Web 文本模型的问题；
+  - 修复默认 `preferred` 策略 Codex 粘性失效、`quotaFirst` 未知额度排在 0 额度之后、混合池 Web 模型被 Codex 404 拦截、Codex 45s/120s 超时预算与 403 failover，以及 `/api/accounts/ping` 单号测速跨号假阳性。
+- **Magpie Docker 与 7×24 长跑优化**：
+  - 修复无头 Linux 容器点击「打开网页授权」或原生文件选择器时未捕获 `ENOENT` / 误提示问题；远程浏览器 OAuth 自动展示粘贴回调指引，且刷新页面自动恢复进行中的授权状态；
+  - `python-venv` 残缺时自动清理重建并透出脱敏错误，支持直接复用已预装 `curl_cffi` 的 `MAGPIE_GPTFREE_PYTHON`；
+  - 加固 Python 常驻 Daemon 超长行 stdin 帧同步、`SIGTERM`/`SIGINT` 退出清理与 `SIGKILL` 兜底，拆分独立额度查询 worker 池消除巡检阻塞生图，支持 `MAGPIE_GPTFREE_IMAGE_WORKERS`/`MAGPIE_GPTFREE_TEXT_WORKERS` 与周期回收释放 RSS；
+  - CPA 导出改为原子写、24h 自动清理旧包并提供受保护的一次性浏览器下载端点，前端改用沙箱安全的二次点击确认；补充 Docker 部署指南与跨平台回归测试。
 
 ## 免责声明
 

@@ -89,11 +89,15 @@ e@example.com----p----${SEED}----${future}----https://u:p@mail.example/x
   assert.equal(bad.errors.length, 5);
 });
 
-test("validates optional http(s) proxy URLs safely", () => {
+test("validates optional http(s) and socks5 proxy URLs safely", () => {
   assert.deepEqual(validateProxyUrl(""), { ok: true, proxy: "" });
   assert.deepEqual(validateProxyUrl("  http://127.0.0.1:7890 "), { ok: true, proxy: "http://127.0.0.1:7890" });
-  assert.ok(validateProxyUrl("socks5://127.0.0.1:1080").error);
-  assert.ok(validateProxyUrl("http://user:pass@127.0.0.1:7890").error);
+  assert.deepEqual(validateProxyUrl("socks5://127.0.0.1:1080"), { ok: true, proxy: "socks5://127.0.0.1:1080" });
+  assert.deepEqual(validateProxyUrl("socks5h://user:pass@proxy.internal:1080"), { ok: true, proxy: "socks5h://user:pass@proxy.internal:1080" });
+  assert.deepEqual(validateProxyUrl("http://user:pass@host.docker.internal:7890"), { ok: true, proxy: "http://user:pass@host.docker.internal:7890" });
+  assert.ok(validateProxyUrl("ftp://127.0.0.1:21").error);
+  assert.ok(validateProxyUrl("javascript:alert(1)").error);
+  assert.ok(validateProxyUrl("http://127.0.0.1:7890\r\nX-Injected: 1").error);
   assert.ok(validateProxyUrl("not-a-url").error);
 });
 

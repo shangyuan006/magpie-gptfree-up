@@ -1135,6 +1135,20 @@ def handle_text_payload(
         return _error_response_dict(exc)
 
 
+def _drain_oversized_line(stream: Any, first_chunk: bytes) -> None:
+    if first_chunk.endswith(b"\n"):
+        return
+    while True:
+        more = stream.readline(65536)
+        if not more or more.endswith(b"\n"):
+            break
+
+
+def _extract_req_id_prefix(raw_bytes: bytes) -> str:
+    m = re.search(rb'"id"\s*:\s*"([A-Za-z0-9_-]{1,64})"', raw_bytes[:256])
+    return m.group(1).decode("ascii", errors="ignore") if m else ""
+
+
 def run_text_daemon_loop(session_pool: Optional[WorkerSessionPool] = None) -> None:
     pool = session_pool or WorkerSessionPool()
     try:
@@ -1143,9 +1157,11 @@ def run_text_daemon_loop(session_pool: Optional[WorkerSessionPool] = None) -> No
             if not raw_line:
                 break
             if len(raw_line) > MAX_STDIN_BYTES:
+                req_id = _extract_req_id_prefix(raw_line)
+                _drain_oversized_line(sys.stdin.buffer, raw_line)
                 _emit_ndjson(
                     {
-                        "id": "",
+                        **({"id": req_id} if req_id else {}),
                         "ok": False,
                         "type": "error",
                         "http_status": 413,

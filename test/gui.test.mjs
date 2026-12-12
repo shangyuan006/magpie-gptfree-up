@@ -145,7 +145,7 @@ test("GUI rejects strict validation errors unless skipInvalid is opted in and va
     assert.equal(preview.status, 200);
     assert.equal(preview.json.errors.length, 1);
     assert.equal((await h.api("start", { mode: "pool", consent: true })).status, 422);
-    assert.equal((await h.api("start", { mode: "pool", consent: true, skipInvalid: true, proxy: "http://u:p@127.0.0.1:7890" })).status, 400);
+    assert.equal((await h.api("start", { mode: "pool", consent: true, skipInvalid: true, proxy: "ftp://127.0.0.1:21" })).status, 400);
     const skipped = await h.api("start", { mode: "pool", consent: true, skipInvalid: true, proxy: "http://127.0.0.1:7890" });
     assert.equal(skipped.status, 202);
     for (let i = 0; i < 20; i++) {
@@ -268,7 +268,7 @@ test("GUI lists, refreshes and removes accounts using opaque ids, not raw emails
     assert(!JSON.stringify(refreshed.json).includes("alice@example.com"));
     assert(!JSON.stringify(refreshed.json).includes("bob@example.com"));
 
-    assert.equal((await h.api("accounts/refresh", { id: opaque, proxy: "socks5://bad" })).status, 400);
+    assert.equal((await h.api("accounts/refresh", { id: opaque, proxy: "ftp://bad" })).status, 400);
     assert.equal((await h.api("remove", { id: opaque })).status, 200);
     assert.equal(removed, "alice@example.com");
     assert.equal((await h.api("remove", { id: opaque })).status, 404);

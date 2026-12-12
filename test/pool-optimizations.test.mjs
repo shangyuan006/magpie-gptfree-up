@@ -412,16 +412,34 @@ test("renewAccount and runBatch execute concurrently with bounded parallelism", 
   ]);
 });
 
+import { spawnSync } from "node:child_process";
+
+function resolveTestPython() {
+  const candidates = process.env.MAGPIE_GPTFREE_PYTHON
+    ? [process.env.MAGPIE_GPTFREE_PYTHON]
+    : (process.platform === "win32" ? ["python", "python3"] : ["python3", "python"]);
+  for (const cmd of candidates) {
+    const probe = spawnSync(cmd, ["-c", "import sys; print(sys.version_info.major)"], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 5000,
+    });
+    if (probe.status === 0 && probe.stdout.trim() === "3") return cmd;
+  }
+  return process.platform === "win32" ? "python" : "python3";
+}
+const TEST_PYTHON = resolveTestPython();
+
 test("Python daemon pool reuses warm worker process across consecutive calls", async () => {
   try {
     // Missing/invalid payload triggers fast in-worker validation without hitting network,
     // proving the same persistent daemon handles back-to-back IPC requests cleanly.
     const r1 = await runWebImageWorker({ action: "invalid_probe" }, {
-      python: async () => "python3",
+      python: async () => TEST_PYTHON,
       timeout: 15_000,
     });
     const r2 = await runWebImageWorker({ action: "check_image_quota", access_token: "" }, {
-      python: async () => "python3",
+      python: async () => TEST_PYTHON,
       timeout: 15_000,
     });
     assert.equal(r1.ok, false);
@@ -430,11 +448,11 @@ test("Python daemon pool reuses warm worker process across consecutive calls", a
     assert.equal(r2.http_status, 401);
 
     const t1 = await runWebTextWorker({ access_token: "", messages: [{ role: "user", content: "hi" }] }, {
-      python: async () => "python3",
+      python: async () => TEST_PYTHON,
       timeout: 15_000,
     });
     const t2 = await runWebTextWorker({ access_token: "", messages: [{ role: "user", content: "hi2" }] }, {
-      python: async () => "python3",
+      python: async () => TEST_PYTHON,
       timeout: 15_000,
     });
     assert.equal(t1.ok, false);
@@ -593,8 +611,8 @@ test("Python daemon pool defaults to maxWorkers=1, queues concurrent calls, and 
   const pool = createPythonDaemonPool({ idleMs: 120 });
   try {
     const [r1, r2] = await Promise.all([
-      pool.execute("python3", IMAGE_WORKER, { action: "invalid_probe" }, { timeout: 15_000 }),
-      pool.execute("python3", IMAGE_WORKER, { action: "check_image_quota", access_token: "" }, { timeout: 15_000 }),
+      pool.execute(TEST_PYTHON, IMAGE_WORKER, { action: "invalid_probe" }, { timeout: 15_000 }),
+      pool.execute(TEST_PYTHON, IMAGE_WORKER, { action: "check_image_quota", access_token: "" }, { timeout: 15_000 }),
     ]);
     assert.equal(r1.ok, false);
     assert.equal(r1.error_code, "invalid_request");
@@ -608,7 +626,7 @@ test("Python daemon pool defaults to maxWorkers=1, queues concurrent calls, and 
     assert.equal(pool.idleCount(), 0);
 
     // reapIdle() immediately releases an idle worker without waiting for idleMs.
-    await pool.execute("python3", IMAGE_WORKER, { action: "invalid_probe" }, { timeout: 15_000 });
+    await pool.execute(TEST_PYTHON, IMAGE_WORKER, { action: "invalid_probe" }, { timeout: 15_000 });
     assert.equal(pool.size(), 1);
     assert.equal(pool.idleCount(), 1);
     assert.equal(pool.reapIdle(), 1);
