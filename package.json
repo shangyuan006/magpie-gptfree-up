@@ -27,6 +27,7 @@
   "dependencies": {},
   "keywords": [
     "magpie",
+    "magpie-plugin",
     "opencode",
     "opencode-plugin",
     "chatgpt",
