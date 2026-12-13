@@ -26,8 +26,17 @@ const showHelp = () => {
 `);
 };
 if (args.includes("--help") || args.includes("-h")) { showHelp(); process.exit(0); }
+const VALUE_FLAGS = new Set(["--file", "--mode", "--proxy"]);
 const get = (key) => { const i = args.indexOf(key); return i >= 0 ? args[i + 1] : ""; };
-const file = get("--file") || args.find((x) => !x.startsWith("-") && !args[args.indexOf(x) - 1]?.startsWith("--"));
+const positionalFile = (() => {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (VALUE_FLAGS.has(a)) { i++; continue; }
+    if (!a.startsWith("-")) return a;
+  }
+  return "";
+})();
+const file = get("--file") || positionalFile;
 if (!file) { showHelp(); process.exitCode = 2; }
 else {
   try {

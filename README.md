@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.7.2-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.7.3-a36207)](./package.json)
 
 ---
 
@@ -226,6 +226,24 @@ https://github.com/shangyuan006/magpie-gptfree-up
    - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
 
 ## 更新日志
+
+### v0.7.3（全仓安全、防丢号与双通道运行态深度修复）
+
+- **流式传输与网络层（P0 修复）**：
+  - 修复 Codex `/responses` 45 秒首包超时在拿到响应头后未解除导致长输出/高推理流被中途腰斩的问题；
+  - 修复 `lib/http-proxy.mjs` 代理流缺失 `res.once("close")` 导致断流时下游永久挂起，并补齐无代理直连分支的 `timeoutMs` 与 `maxBytes` 限制；统一 `verifyAccessToken` 与 `web-oauth` 使用 `AbortSignal.any` 保留单次请求超时。
+- **OAuth `refresh_token` 防丢与防重放吊销（P0 修复）**：
+  - `lib/importer.mjs` 仅在令牌过期或 401/403 时触发 `refresh_token` 轮换（瞬态 429/5xx/网络错误保留原 RT），且轮换成功后立即不可中断落盘再验活；
+  - `lib/codex-pool.mjs` 的 `renewAccount` 改为仅按归一化邮箱互斥，并在刷新前重读最新加密号池，杜绝多路径陈旧快照重放旧 RT 触发上游吊销；
+  - `lib/pool-vault.mjs` 改为字段级合并写入（保留非空密码/TOTP/较新 RT 与 `planType`）并加强 `listPool` 并发读与 Windows `rename` 竞态保护。
+- **双通道识别、路由与自动续期（P0/P1 修复）**：
+  - 修复 `isWebOnlyToken` 优先按 `client_id` 精确判定 Codex 与 Web 通道，`getAccountID` 兜底读取 `id_token`；`cpa-export` 保留 `planType` 并新增可选 `includeRefreshToken` 迁移模式；
+  - 修复 `auto-refresh` 对短寿命（如 24h）JWT 按寿命比例缩放提前续期时间，跳过无续期凭据的纯 AT 记录，增加失败指数退避与永久授权失效熔断，并为 `readAutoRefreshSettings` 增加缓存；
+  - 修复纯 Codex OAuth 账号网页额度 401 误标异常及批量导入阶段同步阻塞；修复手动切换健康 `preferredSlot` 被旧粘性槽位劫持、Web 通道缺失 `prioritySlots`/`quotaFirst`、Codex 400/404 跨套餐 failover、Codex 回退 Web 自动映射模型名，以及 Web 工具流式桥接丢失同帧前缀文本。
+- **安全边界、Python 运行时与体验收口（P1/P2 修复）**：
+  - 加固 `/ui` 拒绝跨站 `Sec-Fetch-Dest` 子资源探针且驱逐旧会话不中止运行中的导入；加固 1455 OAuth 回调 `/cancel` 与 `?error=` 的跨站与 `state` 校验；
+  - 收紧 CPA JSON 导入为白名单类型、启用 JWT 邮箱身份优先与一致性校验、同邮箱去重保留更新的凭据、修复注释开头 JSONL 与嵌套 `accounts` 行号冲突；
+  - 修复 `python-daemon-pool` 信号退出清理、首次建 `venv` 透传 GUI 代理、对齐 Node/Python 图片请求大小上限与 413 隔离、Python `get_totp` Base32 兼容、纯 Python PNG 遮罩内存上限与跨线程关闭 `curl_cffi` 风险，以及 CLI 位置参数解析与原生文件对话框支持 JSON/ZIP。
 
 ### v0.7.2（原生支持 CPA / Sub2API / Codex JSON、JSONL 与 ZIP 批量导入）
 

@@ -93,7 +93,11 @@ export const GPTFreeGuiPlugin = async (ctx, options) => {
   }
   // Renew tokens before they expire instead of waiting for the next 401.
   // `autoRefresh: false` in the plugin options turns it off.
-  if (options?.autoRefresh !== false && !autoRefresh) {
+  if (autoRefresh) {
+    autoRefresh.stop();
+    autoRefresh = null;
+  }
+  if (options?.autoRefresh !== false) {
     const settings = await readAutoRefreshSettings().catch(() => ({ enabled: true }));
     if (settings.enabled) {
       let pendingRenewSync = null;

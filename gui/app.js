@@ -217,14 +217,15 @@
       zipDraftActive = true;
       $("pasteAccounts").value = "";
       updateLineCounter();
-      $("fileName").textContent = `${file.name} · 已解包 ${data.extractedFiles || 0} 个凭据文件（识别 ${data.count} 个有效账号，脱敏预览如下）`;
+      const skippedTxtNote = data.skippedTxtFiles > 0 ? `（同时忽略了 ${data.skippedTxtFiles} 个混装的 TXT 文件）` : "";
+      $("fileName").textContent = `${file.name} · 已解包 ${data.extractedFiles || 0} 个凭据文件${skippedTxtNote}（识别 ${data.count} 个有效账号，脱敏预览如下）`;
       renderValidation();
       if (data.errors.length && !$("skipInvalid").checked) {
-        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件（发现 ${data.errors.length} 条异常）：可勾选「跳过格式错误行，仅导入有效账号」后导入`, true);
+        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件${skippedTxtNote}（发现 ${data.errors.length} 条异常）：可勾选「跳过格式错误行，仅导入有效账号」后导入`, true);
       } else if (data.errors.length) {
-        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件：${data.count} 条有效（已选择跳过 ${data.errors.length} 条异常），可点击「导入并授权入池」`);
+        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件${skippedTxtNote}：${data.count} 条有效（已选择跳过 ${data.errors.length} 条异常），可点击「导入并授权入池」`);
       } else {
-        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件（${data.count} 条有效），勾选授权确认后即可点击「导入并授权入池」`);
+        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件${skippedTxtNote}（${data.count} 条有效），勾选授权确认后即可点击「导入并授权入池」`);
       }
       return true;
     } catch (err) {
@@ -672,7 +673,7 @@
         } catch {}
       }
       const dockerHint = res.inDocker ? "（Docker 可通过挂载卷或 docker cp 获取）" : "";
-      notice(`已导出 ${res.accounts} 个账号${downloaded ? "并触发浏览器下载，" : "到 "}${res.path}${dockerHint}` +
+      notice(`已导出 ${res.accounts} 个账号${downloaded ? "（已尝试触发浏览器下载；若未弹出请直接取本地文件），保存路径：" : "到 "}${res.path}${dockerHint}` +
         (res.skipped ? `（跳过 ${res.skipped} 个）` : "") +
         (res.webOnly ? `；${res.webOnly} 个 Platform Web token 无法用于 CPA，已跳过` : ""));
     } catch (error) {

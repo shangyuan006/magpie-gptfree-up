@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import struct
 import sys
@@ -61,7 +62,7 @@ def parse_jwt_payload(t: str) -> dict:
 
 def get_totp(secret: str) -> str:
     """Calculate current 6-digit TOTP code from Base32 secret."""
-    secret = secret.replace(" ", "").upper()
+    secret = re.sub(r"[\s=-]+", "", str(secret or "")).upper()
     secret += "=" * ((8 - len(secret) % 8) % 8)
     key = base64.b32decode(secret)
     counter = int(time.time() // 30)

@@ -52,7 +52,7 @@ DEFAULT_SEC_CH_UA = '"Microsoft Edge";v="143", "Chromium";v="143", "Not A(Brand"
 MAX_STDIN_BYTES = 48 * 1024 * 1024
 MAX_INPUT_IMAGES = 10
 MAX_INPUT_IMAGE_BYTES = 10 * 1024 * 1024
-MAX_PNG_DECODED_BYTES = 100 * 1024 * 1024
+MAX_PNG_DECODED_BYTES = 64 * 1024 * 1024
 SUPPORTED_OUTPUT_FORMATS = {"", "auto", "png", "webp", "jpeg", "jpg", "gif"}
 
 # Models exposed to clients (mirrors yang0/chatgpt2api-dsh).
@@ -1512,13 +1512,11 @@ class OpenAIWebImageClient:
         state = ConversationState()
         deadline = time.monotonic() + hard_cap_secs
         close_fn = getattr(response, "close", None)
-        watchdog = threading.Timer(hard_cap_secs, close_fn) if callable(close_fn) else None
-        if watchdog is not None:
-            watchdog.daemon = True
-            watchdog.start()
         timeout_msg = f"Image generation stream exceeded hard timeout of {int(hard_cap_secs)}s"
         try:
             for payload in _iter_sse_payloads(response):
+                if time.monotonic() >= deadline:
+                    raise ImageStreamHardTimeoutError(timeout_msg, state.conversation_id)
                 if payload == "[DONE]":
                     break
                 try:
@@ -1541,8 +1539,6 @@ class OpenAIWebImageClient:
                 raise ImageStreamHardTimeoutError(timeout_msg, state.conversation_id) from exc
             raise
         finally:
-            if watchdog is not None:
-                watchdog.cancel()
             if callable(close_fn):
                 try:
                     close_fn()
@@ -2444,7 +2440,17 @@ def main() -> None:
         run_daemon_loop()
         return
     try:
-        raw_bytes = sys.stdin.buffer.read(MAX_STDIN_BYTES)
+        raw_bytes = sys.stdin.buffer.read(MAX_STDIN_BYTES + 1)
+        if len(raw_bytes) > MAX_STDIN_BYTES:
+            out = {
+                "ok": False,
+                "http_status": 413,
+                "error_code": "payload_too_large",
+                "error": "Request payload exceeds maximum worker size",
+            }
+            sys.stdout.buffer.write((json.dumps(out, ensure_ascii=True) + "\n").encode("utf-8"))
+            sys.stdout.buffer.flush()
+            return
         raw = raw_bytes.decode("utf-8") if raw_bytes else ""
         data = json.loads(raw) if raw else {}
         result = handle_payload(data)
