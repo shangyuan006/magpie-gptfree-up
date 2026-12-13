@@ -8,12 +8,19 @@
     standard: "邮箱 + 密码 + 2FA",
     mail_link: "附邮箱链接",
     access_token: "附带 JWT Token",
+    oauth_json: "OAuth JSON (Codex)",
+  };
+  const sourceFormatLabels = {
+    cpa: "CPA JSON (Codex)",
+    sub2api: "Sub2API JSON (Codex)",
+    codex_json: "Codex Auth JSON",
   };
   const tokenLabels = {
     expired: "Token 过期 · 将自动重登",
     unexpired_unverified: "Token 待服务器验证",
     unknown: "Token 有效期未知",
     not_yet_valid: "Token 尚未生效",
+    missing: "仅 Refresh Token · 将自动续期",
   };
   const poolTokenBadges = {
     unexpired_unverified: { cls: "good", text: "Token 有效（待请求确认）" },
@@ -33,7 +40,7 @@
     mail_link_ignored: "邮箱链接已识别",
     failed: "授权失败",
   };
-  let preview = null, previewSource = "", lastSeq = 0, polling = null, busy = false, poolBusy = false, checkingDraft = false, activeTab = "import";
+  let preview = null, previewSource = "", zipDraftActive = false, lastSeq = 0, polling = null, busy = false, poolBusy = false, checkingDraft = false, activeTab = "import";
   let lastPoolSnapshot = null, lastStatsSnapshot = null;
   let poolFilter = "all", poolSearch = "", poolPage = 1;
   let statsSearch = "", statsPage = 1;
@@ -106,10 +113,11 @@
     return json;
   }
   function hasDraftChanges() {
+    if (zipDraftActive && !$("pasteAccounts").value.trim()) return false;
     return $("pasteAccounts").value !== previewSource;
   }
   function canStartImport() {
-    return $("consent").checked && !!$("pasteAccounts").value.trim();
+    return $("consent").checked && (zipDraftActive || !!$("pasteAccounts").value.trim());
   }
   function setBusy(next) {
     busy = next;
@@ -124,6 +132,25 @@
     $("dropzone").classList.toggle("disabled", busy);
     $("startButton").disabled = busy || !canStartImport();
   }
+  function formatRowLabel(row) {
+    if (row.format === "oauth_json" && row.sourceFormat && sourceFormatLabels[row.sourceFormat]) {
+      return sourceFormatLabels[row.sourceFormat];
+    }
+    return labels[row.format] || row.format;
+  }
+  function formatRowStatus(row, status) {
+    if (status) return stateLabels[status] || status;
+    if (row.format === "oauth_json") {
+      if (row.tokenState === "expired") {
+        return row.hasRefreshToken ? "Token 过期 · 将自动续期" : "Token 已过期（无 refresh_token）";
+      }
+      if (row.tokenState === "missing") return tokenLabels.missing;
+      if (row.tokenState === "unexpired_unverified") {
+        return row.hasRefreshToken ? "Token 待验证（含 refresh_token）" : "Token 待服务器验证";
+      }
+    }
+    return row.tokenState ? tokenLabels[row.tokenState] || "待验证" : "等待导入";
+  }
   function renderPreview(rows) {
     const tbody = $("previewRows");
     const nodes = [];
@@ -133,9 +160,8 @@
       const status = jobStates.get(row.line);
       const cols = [
         "#" + row.line, row.email,
-        labels[row.format] || row.format,
-        status ? stateLabels[status] || status :
-          row.tokenState ? tokenLabels[row.tokenState] || "待验证" : "等待导入",
+        formatRowLabel(row),
+        formatRowStatus(row, status),
       ];
       for (const [i, val] of cols.entries()) {
         const td = el("td", i === 3 ? "status-cell" : "", val);
@@ -163,9 +189,53 @@
     hidden("previewBox", false);
     setBusy(busy);
   }
+  function bytesToBase64(bytes) {
+    const chunkSize = 0x8000;
+    const parts = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+    }
+    return btoa(parts.join(""));
+  }
+  async function previewZipFile(file) {
+    if (file.size > 2 * 1024 * 1024) {
+      notice("请选择小于 2 MiB 的 ZIP 压缩包（单批最多 100 个账号）", true);
+      return false;
+    }
+    const wasBusy = busy;
+    setBusy(true);
+    hidden("progressBox", true);
+    jobStates.clear();
+    preview = null;
+    previewSource = "";
+    zipDraftActive = false;
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const zipBase64 = bytesToBase64(buf);
+      const data = await api("preview-zip", { zipBase64, filename: file.name });
+      preview = data;
+      zipDraftActive = true;
+      $("pasteAccounts").value = "";
+      updateLineCounter();
+      $("fileName").textContent = `${file.name} · 已解包 ${data.extractedFiles || 0} 个凭据文件（识别 ${data.count} 个有效账号，脱敏预览如下）`;
+      renderValidation();
+      if (data.errors.length && !$("skipInvalid").checked) {
+        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件（发现 ${data.errors.length} 条异常）：可勾选「跳过格式错误行，仅导入有效账号」后导入`, true);
+      } else if (data.errors.length) {
+        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件：${data.count} 条有效（已选择跳过 ${data.errors.length} 条异常），可点击「导入并授权入池」`);
+      } else {
+        notice(`ZIP 已解包 ${data.extractedFiles || 0} 个文件（${data.count} 条有效），勾选授权确认后即可点击「导入并授权入池」`);
+      }
+      return true;
+    } catch (err) {
+      hidden("previewBox", true);
+      notice(err.message, true);
+      return false;
+    } finally { setBusy(wasBusy); }
+  }
   async function previewText(text, sourceLabel = "文本框内容") {
     if (!text || !text.trim()) {
-      notice("请先选择 TXT 文件或在文本框输入账号列表", true);
+      notice("请先选择账号文件（TXT / JSON / ZIP）或在文本框输入账号列表", true);
       return false;
     }
     if (new TextEncoder().encode(text).length > 1024 * 1024) {
@@ -178,14 +248,15 @@
     jobStates.clear();
     preview = null;
     previewSource = text;
+    zipDraftActive = false;
     try {
       const data = await api("preview", { text });
       preview = data;
       renderValidation();
       if (data.errors.length && !$("skipInvalid").checked) {
-        notice(sourceLabel + " 已加载到文本框（发现 " + data.errors.length + " 行格式错误）：可直接编辑修改后继续，或勾选「跳过格式错误行」", true);
+        notice(sourceLabel + " 已加载到文本框（发现 " + data.errors.length + " 条格式错误）：可直接编辑修改后继续，或勾选「跳过格式错误行」", true);
       } else if (data.errors.length) {
-        notice(sourceLabel + " 已解析：" + data.count + " 条有效（已选择跳过 " + data.errors.length + " 条错误行），可点击「导入并授权入池」");
+        notice(sourceLabel + " 已解析：" + data.count + " 条有效（已选择跳过 " + data.errors.length + " 条错误项），可点击「导入并授权入池」");
       } else {
         notice(sourceLabel + " 已解析（" + data.count + " 条有效），可继续在文本框微调或点击「导入并授权入池」");
       }
@@ -196,24 +267,94 @@
       return false;
     } finally { setBusy(wasBusy); }
   }
-  async function loadText(file) {
-    if (busy || !file) return;
-    if (file.size > 1024 * 1024) {
-      notice("请选择小于 1 MiB 的 TXT 文件", true);
+  function isZipFile(file) {
+    return /\.zip$/i.test(file.name) || file.type === "application/zip" || file.type === "application/x-zip-compressed";
+  }
+  function isJsonFile(file) {
+    return /\.jsonl?$/i.test(file.name) || file.type === "application/json";
+  }
+  function isTxtFile(file) {
+    return /\.txt$/i.test(file.name) || file.type === "text/plain";
+  }
+  async function loadFiles(fileList) {
+    if (busy || !fileList || !fileList.length) return;
+    const files = Array.from(fileList);
+    const zipFiles = files.filter(isZipFile);
+    if (zipFiles.length > 0) {
+      if (files.length > 1) {
+        notice("请一次上传单个 ZIP 压缩包，或单独多选多个 JSON / TXT 文件", true);
+        return;
+      }
+      await previewZipFile(zipFiles[0]);
       return;
     }
-    if (!/\.txt$/i.test(file.name) && file.type !== "text/plain") {
-      notice("请使用 TXT 文件", true);
+    const invalidFile = files.find((f) => !isTxtFile(f) && !isJsonFile(f));
+    if (invalidFile) {
+      notice("仅支持 .txt、.json、.jsonl 或 .zip 文件", true);
       return;
     }
-    $("fileName").textContent = file.name + " · " + Math.ceil(file.size / 1024) + " KiB（已填入下方文本框，可直接编辑）";
-    const text = await file.text();
+    const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
+    if (totalBytes > 1024 * 1024) {
+      notice("所选文件总大小超过 1 MiB，请分批导入（单批最多 100 个账号）", true);
+      return;
+    }
+    let text = "";
+    let sourceLabel = "账号文件";
+    if (files.length === 1) {
+      const file = files[0];
+      text = await file.text();
+      sourceLabel = isJsonFile(file) ? "JSON 文件" : "TXT 文件";
+      $("fileName").textContent = file.name + " · " + Math.ceil(file.size / 1024) + " KiB（已填入下方文本框，可直接编辑）";
+    } else {
+      const allJson = files.every(isJsonFile);
+      const allTxt = files.every(isTxtFile);
+      if (!allJson && !allTxt) {
+        notice("请不要同时混选 TXT 和 JSON 文件，请分批选择", true);
+        return;
+      }
+      if (allJson) {
+        const merged = [];
+        for (const f of files) {
+          const raw = (await f.text()).replace(/^\uFEFF/, "").trim();
+          if (!raw) continue;
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) merged.push(...parsed);
+            else merged.push(parsed);
+          } catch {
+            const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+            let matched = false;
+            if (lines.length >= 1 && lines.every((l) => l.startsWith("{"))) {
+              for (const line of lines) {
+                try { merged.push(JSON.parse(line)); matched = true; } catch {
+                  merged.push({ __magpie_parse_error__: "所选 JSONL 中存在无效 JSON 行" });
+                }
+              }
+            }
+            if (!matched && !(lines.length >= 1 && lines.every((l) => l.startsWith("{")))) {
+              merged.push({ __magpie_parse_error__: "所选 JSON 文件格式无效" });
+            }
+          }
+        }
+        text = JSON.stringify(merged);
+        sourceLabel = files.length + " 个 JSON 文件";
+      } else {
+        const parts = [];
+        for (const f of files) {
+          const raw = (await f.text()).replace(/^\uFEFF/, "").trim();
+          if (raw) parts.push(raw);
+        }
+        text = parts.join("\n");
+        sourceLabel = files.length + " 个 TXT 文件";
+      }
+      $("fileName").textContent = `已选择 ${files.length} 个文件 · ${Math.ceil(totalBytes / 1024)} KiB（已合并填入下方文本框）`;
+    }
     // Put loaded file text straight into the editable textarea so malformed lines
     // can be inspected and corrected without re-uploading.
     $("pasteAccounts").value = text;
     updateLineCounter();
     $("pasteAccounts").focus();
-    await previewText(text, "TXT 文件");
+    await previewText(text, sourceLabel);
   }
   function addEvent(entry) {
     const div = el("div", "event");
@@ -281,21 +422,22 @@
     if (busy || !$("consent").checked) return;
     const text = $("pasteAccounts").value;
     const skipInvalid = $("skipInvalid").checked;
-    if (!text.trim()) {
-      notice("请先选择 TXT 文件或在文本框输入账号", true);
+    const usingZipDraft = zipDraftActive && !text.trim();
+    if (!usingZipDraft && !text.trim()) {
+      notice("请先选择账号文件（TXT / JSON / ZIP）或在文本框输入账号", true);
       return;
     }
-    if (hasDraftChanges() || !preview) {
+    if (!usingZipDraft && (hasDraftChanges() || !preview)) {
       const ok = await previewText(text, "当前编辑文本");
       if (!ok) return;
     }
     if (!preview || !preview.count) {
-      notice("没有可导入的有效账号，请检查文本框内容", true);
+      notice("没有可导入的有效账号，请检查导入内容", true);
       return;
     }
     if (preview.errors.length && !skipInvalid) {
       $("previewBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
-      notice("仍有 " + preview.errors.length + " 行格式错误：请直接在上方文本框修改，或勾选「跳过格式错误行，仅导入有效账号」", true);
+      notice("仍有 " + preview.errors.length + " 条格式错误：请修改对应内容，或勾选「跳过格式错误行，仅导入有效账号」", true);
       return;
     }
     setBusy(true);
@@ -313,10 +455,14 @@
         skipInvalid,
         proxy: $("proxyInput").value.trim(),
       });
+      zipDraftActive = false;
       $("progressBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
       stopPolling();
       await status();
-      notice("已开始 DSH 风格后台 HTTP 批量登录；成功账号将逐个独立同步到 Magpie Providers 供多账号使用");
+      const hasOAuthJson = (preview?.rows || []).some((r) => r.format === "oauth_json");
+      notice(hasOAuthJson
+        ? "已开始批量验证与续期 OAuth 账号；成功账号将自动进入 Codex 原生号池并同步到 Magpie Providers"
+        : "已开始 DSH 风格后台 HTTP 批量登录；成功账号将逐个独立同步到 Magpie Providers 供多账号使用");
     } catch (err) {
       setBusy(false);
       hidden("progressBox", true);
@@ -1392,15 +1538,18 @@
       $("pasteAccounts").value = "";
       preview = null;
       previewSource = "";
+      zipDraftActive = false;
       jobStates.clear();
       hidden("previewBox", true);
-      $("fileName").textContent = "文件内容会直接填入下方文本框；若某行格式不对可直接改好后再导入";
+      $("fileName").textContent = "TXT/JSON 会直接填入下方文本框可随时编辑；ZIP 包会在本地服务端解包并直接生成脱敏预览";
       updateLineCounter();
       setBusy(false);
       notice("已清空输入框");
     });
     $("pasteAccounts").addEventListener("input", () => {
-      if (!$("pasteAccounts").value.trim()) {
+      if ($("pasteAccounts").value.trim()) {
+        zipDraftActive = false;
+      } else if (!zipDraftActive) {
         preview = null;
         previewSource = "";
         hidden("previewBox", true);
@@ -1434,7 +1583,7 @@
       if (!busy && ["Enter", " "].includes(event.key)) { event.preventDefault(); $("fileInput").click(); }
     });
     $("fileInput").addEventListener("change", (event) => {
-      loadText(event.target.files?.[0]);
+      loadFiles(event.target.files);
       event.target.value = "";
     });
     $("dropzone").addEventListener("dragover", (event) => {
@@ -1443,15 +1592,15 @@
     $("dropzone").addEventListener("dragleave", () => $("dropzone").classList.remove("dragging"));
     $("dropzone").addEventListener("drop", (event) => {
       event.preventDefault(); $("dropzone").classList.remove("dragging");
-      loadText(event.dataTransfer?.files?.[0]);
+      loadFiles(event.dataTransfer?.files);
     });
     $("consent").addEventListener("change", () => setBusy(busy));
     $("startButton").addEventListener("click", begin);
     $("cancelButton").addEventListener("click", cancel);
     $("againButton").addEventListener("click", () => {
-      stopPolling(); preview = null; previewSource = ""; jobStates.clear();
+      stopPolling(); preview = null; previewSource = ""; zipDraftActive = false; jobStates.clear();
       hidden("previewBox", true); hidden("progressBox", true);
-      $("fileName").textContent = "文件内容会直接填入下方文本框；若某行格式不对可直接改好后再导入";
+      $("fileName").textContent = "TXT/JSON 会直接填入下方文本框可随时编辑；ZIP 包会在本地服务端解包并直接生成脱敏预览";
       $("pasteAccounts").value = "";
       updateLineCounter();
       $("cancelButton").textContent = "停止导入"; $("cancelButton").disabled = false;

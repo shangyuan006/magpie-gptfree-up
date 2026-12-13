@@ -26,7 +26,7 @@
       <section class="hero">
         <div class="eyebrow">GPT ACCOUNT POOL</div>
         <h1>批量导入与号池管理</h1>
-        <p>选择 TXT 文件或直接粘贴多行账号进入下方编辑框，可随时编辑修正格式异常行；所有入池账号会自动分别同步到 Magpie Providers 供多账号轮询与故障转移。</p>
+        <p>支持 <strong>TXT 批量账号</strong> 与 <strong>CPA / Sub2API / Codex JSON、JSONL、ZIP 压缩包</strong> 直接导入（可多选文件或直接粘贴）；入池账号会自动按通道归类并同步到 Magpie Providers 供多账号轮询与故障转移。</p>
       </section>
       <div class="tabs" role="tablist" aria-label="功能">
         <button type="button" role="tab" class="tab active" aria-selected="true" data-tab="import">批量导入</button>
@@ -68,30 +68,31 @@
           <span class="muted tiny">单批最多 100 条 · 可多次追加，累计支持 1000 个多账号轮询</span></div>
 
         <div class="format-guide">
-          <div class="format-title">支持导入的账号格式规范（每行一条，分隔符兼容 <code>----</code> 或 <code>---</code>）：</div>
+          <div class="format-title">支持导入的账号格式规范（TXT 每行一条兼容 <code>----</code> / <code>---</code>，或直接导入 CPA / Sub2API / Codex JSON 与 ZIP）：</div>
           <div class="format-list">
-            <div><span class="fmt-tag">格式 1 标准三字段</span><code>邮箱----密码----2FA密钥</code> <span class="muted">（自动后台 HTTP OAuth + TOTP 换取 Token 入池）</span></div>
+            <div><span class="fmt-tag">格式 1 标准三字段</span><code>邮箱----密码----2FA密钥</code> <span class="muted">（自动后台 HTTP 登录换取 Web 号池 Token 入池）</span></div>
             <div><span class="fmt-tag">格式 2 带邮箱链接</span><code>邮箱----密码----2FA密钥----https://mail.xxx.store/...</code> <span class="muted">（自动识别前三项登录，不主动请求链接）</span></div>
             <div><span class="fmt-tag">格式 3/4 带 Token</span><code>邮箱----密码----2FA密钥----eyJhbGci...</code> <span class="muted">（也兼容 5 段结尾附 refresh_token，优先复用、过期自动重登）</span></div>
+            <div><span class="fmt-tag">格式 5 CPA / Sub2API</span><code>.json / .jsonl / .zip</code> <span class="muted">（支持 CPA 单/多文件、Sub2API <code>sub2api-data</code> 与 Codex Auth JSON，免密码/2FA 直入 Codex 原生号池，过期自动用 <code>refresh_token</code> 续期）</span></div>
           </div>
         </div>
 
-        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="选择或拖入 TXT 文件到文本框">
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="选择或拖入 TXT、JSON、JSONL 或 ZIP 账号文件">
           <div class="file-row">
             <div>
-              <div class="drop-title">选择或拖入 .txt 账号文件（加载后可在下方直接编辑）</div>
-              <div id="fileName" class="muted">文件内容会直接填入下方文本框；若某行格式不对可直接改好后再导入</div>
+              <div class="drop-title">选择或拖入 .txt / .json / .jsonl / .zip 文件（支持多选多个 JSON 文件或直接上传 ZIP 包）</div>
+              <div id="fileName" class="muted">TXT/JSON 会直接填入下方文本框可随时编辑；ZIP 包会在本地服务端解包并直接生成脱敏预览</div>
             </div>
-            <button id="selectFile" type="button" class="btn secondary">选择 TXT 文件</button>
+            <button id="selectFile" type="button" class="btn secondary">选择文件 / ZIP</button>
           </div>
-          <input id="fileInput" type="file" accept=".txt,text/plain" aria-label="选择账号 TXT 文件">
+          <input id="fileInput" type="file" accept=".txt,.json,.jsonl,.zip,text/plain,application/json,application/zip" multiple aria-label="选择账号文件（TXT / JSON / JSONL / ZIP）">
         </div>
 
         <div class="editor-head">
-          <label class="field-label" for="pasteAccounts">账号列表文本框（可直接粘贴，或选择文件后在此编辑修正）</label>
+          <label class="field-label" for="pasteAccounts">账号列表文本框（可粘贴 TXT、CPA JSON / JSONL 或 Sub2API JSON；选择文件后可在此编辑修正）</label>
           <span id="lineCount" class="muted tiny">0 行有效文本</span>
         </div>
-        <textarea id="pasteAccounts" rows="9" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="user1@example.com----password----BASE32TOTPSECRET&#10;user2@example.com----password----BASE32TOTPSECRET----https://mail.xxx.store/...&#10;user3@example.com----password----BASE32TOTPSECRET----eyJhbGci...&#10;user4@example.com----password----BASE32TOTPSECRET----eyJhbGci...----rt_refresh_token"></textarea>
+        <textarea id="pasteAccounts" rows="9" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="TXT 示例：&#10;user1@example.com----password----BASE32TOTPSECRET&#10;user2@example.com----password----BASE32TOTPSECRET----eyJhbGci...----rt_refresh_token&#10;&#10;CPA / Sub2API JSON 示例：&#10;{&quot;type&quot;:&quot;codex&quot;,&quot;email&quot;:&quot;user@example.com&quot;,&quot;access_token&quot;:&quot;eyJ...&quot;,&quot;refresh_token&quot;:&quot;rt_...&quot;}"></textarea>
         <p class="footnote">提示：可多次批量导入追加到同一个号池。密码、2FA 密钥、JWT 与邮箱链接只保存在本机内存和加密号池中，预览和状态仅显示脱敏邮箱。</p>
 
         <div class="toolbar">
@@ -163,7 +164,7 @@
               <span id="codexStickyBadge" class="sticky-indicator muted">暂无热命中</span>
             </div>
             <div class="channel-card-num"><strong id="codexChannelCount">0</strong> <span class="muted tiny">/ <span id="codexChannelTotal">0</span> 可用 · CPA 可导出 <span id="cpaReadyCount">0</span></span></div>
-            <div class="muted tiny">网页 OAuth 登录获取，直连官方 Codex 后端并自带 refresh_token 自动续期</div>
+            <div class="muted tiny">网页 OAuth 登录或批量导入 CPA / Sub2API JSON（含 ZIP）获取，直连官方 Codex 后端并自带 refresh_token 自动续期</div>
           </div>
           <div class="channel-card web-card">
             <div class="channel-card-top">

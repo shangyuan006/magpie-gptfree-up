@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.7.1-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.7.2-a36207)](./package.json)
 
 ---
 
@@ -56,8 +56,8 @@ https://github.com/shangyuan006/magpie-gptfree-up
 
 安装后，点顶部 **「GPT号池」** 进入自己的号池页面 → **「批量导入」** 标签页：
 
-1. 点 **「选择 TXT 文件」**（或直接把文件拖进虚线框），文件内容会**自动填进下面的文本框**；
-2. 如果某几行格式不对，**就在文本框里直接改**——不用重新上传，改完点「检查账号格式」看预览；
+1. 点 **「选择文件 / ZIP」**（或直接拖入虚线框），支持单选/多选 `.txt` / `.json` / `.jsonl` 或直接上传 `.zip` 压缩包（单批最多 100 个，可分批追加）；
+2. TXT / JSON 内容会自动填入下方文本框，若某行格式不对可直接就地修改并点「检查账号格式」；ZIP 压缩包则由本地服务安全解包并直接展示脱敏预览表；
 3. 勾选「跳过格式错误行，仅导入有效账号」（可选），填好代理（需要的话），点 **「导入并授权入池」**。
 
 ![在 GPT号池页面选择 TXT 或直接粘贴账号后导入](docs/images/import-accounts.jpg)
@@ -72,7 +72,9 @@ https://github.com/shangyuan006/magpie-gptfree-up
 
 ---
 
-## 支持的账号文本格式
+## 支持的账号导入格式
+
+### 1. 批量 TXT 文本（进入 Web 对话 / 生图号池）
 
 每行一条，分隔符 `----` 与 `---` 都认：
 
@@ -84,8 +86,20 @@ https://github.com/shangyuan006/magpie-gptfree-up
 | 五字段带 RefreshToken | `邮箱----密码----2FA密钥----eyJhbGci...----rt_...` | 兼容卡密导出格式，多余字段不外传 |
 | 无 2FA | `邮箱----密码` | 能用，但平台额外验证时可能失败 |
 
+### 2. CPA / Sub2API / Codex JSON、JSONL 与 ZIP（直入 Codex 原生号池）
+
+免密码、免 2FA、免浏览器回调，单批上限 100 个，支持直接粘贴、多选多个 `.json` 文件或直接上传 `.zip` 压缩包：
+
+| 格式 | 说明 |
+| --- | --- |
+| **CPA JSON / JSONL / ZIP** | 支持 CLIProxyAPI 单对象、JSON 数组、JSONL 或多文件打包的 `.zip`（自动忽略 `README.txt` / `__MACOSX/`，也支持把本插件「导出到 CPA」生成的 ZIP 直接导回） |
+| **Sub2API JSON** | 支持 `type: "sub2api-data"` 导出结构（自动展开 `accounts[]`，自动跳过非 OpenAI 平台与 `disabled` 账号） |
+| **Codex CLI `auth.json`** | 兼容 `tokens: { access_token, refresh_token, id_token }` 结构，缺少顶层 `email` 时自动从 JWT 载荷提取 |
+
+> 有效未过期的 Codex `access_token` 经官方接口验证后直接复用入池；已过期或仅提供 `refresh_token` 的账号会在导入阶段自动调用官方 OAuth 续期接口换取新令牌并持久化轮换后的 `refresh_token`（完整透传已配置的 HTTP/SOCKS5 代理）。
+
 > [!WARNING]
-> **不要提交真实凭证 TXT 到 GitHub，也不要把账号密码 / 2FA / Token 粘贴到公开聊天记录。** 本仓库已忽略 `accounts*.txt`、`pool.enc.json` 等敏感文件。
+> **不要提交真实凭证 TXT / JSON / ZIP 到 GitHub，也不要把账号密码 / 2FA / Token 粘贴到公开聊天记录。** 本仓库已忽略 `accounts*.txt`、`pool.enc.json` 等敏感文件。
 
 ---
 
@@ -212,6 +226,16 @@ https://github.com/shangyuan006/magpie-gptfree-up
    - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
 
 ## 更新日志
+
+### v0.7.2（原生支持 CPA / Sub2API / Codex JSON、JSONL 与 ZIP 批量导入）
+
+- **Codex 原生号池批量导入**：
+  - 扩展 `lib/credentials.mjs` 的 `parseAccounts`，原生识别 **CPA**（单对象、JSON 数组、JSONL）、**Sub2API**（`sub2api-data` 批量导出结构）与 **Codex CLI `auth.json`**（`tokens` 结构），免密码与 2FA 直接归入 `Codex 原生号池`（`authType: "oauth"`）；
+  - 支持从 `id_token` / `access_token` JWT 自动补全邮箱与 `plan_type`，自动过滤非 OpenAI 平台（`grok`/`claude`/`gemini`/`apikey`）与 `disabled` 账号且不在错误消息中回显任何密钥；单批上限保持 100 个，原有 1~5 列 TXT 导入 100% 兼容。
+- **零依赖 ZIP 压缩包直传与自动续期**：
+  - 在 `lib/zip.mjs` 新增零外部依赖的 ZIP 解包器（支持 Store 与 Deflate、CRC32 校验、路径穿越与 Zip Bomb 防护，自动忽略 `README.txt` 与 `__MACOSX/`），支持直接拖入多个 CPA `.json` 打包的 `.zip`（含本插件「导出到 CPA」产物）；
+  - 扩展 `lib/importer.mjs`：有效未过期的 Codex `access_token` 验活后直接复用，过期或仅含 `refresh_token` 的账号自动通过官方 OAuth 端点续期（支持已配置代理）并持久化轮换后的 `refresh_token` 与 `id_token`，同时支持 CLI 传入 `.json`/`.zip`；
+  - 新增受会话/Origin 保护的 `POST /api/preview-zip` 端点（服务端解包、响应仅返回脱敏预览表），前端上传框支持多选 `.txt`/`.json`/`.jsonl` 与 `.zip` 直接预览入池。
 
 ### v0.7.1（Magpie Docker 适配、安全加固与全链路稳定性优化）
 

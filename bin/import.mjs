@@ -7,19 +7,22 @@ const showHelp = () => {
 
 用法：
   npx magpie-gptfree --file accounts.txt --dry-run
-  npx magpie-gptfree --file accounts.txt --i-own-these-accounts --mode pool
+  npx magpie-gptfree --file sub2api.json --i-own-these-accounts --mode pool
+  npx magpie-gptfree --file cpa-bundle.zip --i-own-these-accounts --mode pool
   node bin/import.mjs --file accounts.txt --i-own-these-accounts
 
 可选：
-  --proxy http://127.0.0.1:7890        指定可信的 HTTP(S) 代理
-  --dry-run                            只检查 TXT 格式（不登录）
-  --skip-invalid                       跳过格式错误行，仅导入有效账号
+  --proxy http://127.0.0.1:7890        指定可信的 HTTP(S) 或 SOCKS5 代理
+  --dry-run                            只检查账号格式（不登录/不刷新）
+  --skip-invalid                       跳过格式错误项，仅导入有效账号
   --mode pool                          仅支持独立 HTTP Token 号池（默认）
   --i-own-these-accounts               确认账号归属/管理权
   --help                               查看帮助
 
-TXT 格式：邮箱----密码----Base32 TOTP密钥[----邮箱链接/Token][----RefreshToken]；没有 2FA 可仅填邮箱----密码。
-注：本版本沿用 DSH 后台 HTTP 密码 + TOTP 授权，不打开登录浏览器；额外上游验证可能导致该账号授权失败。
+支持格式：
+  1. TXT：邮箱----密码----Base32 TOTP密钥[----邮箱链接/Token][----RefreshToken]（无 2FA 可仅填邮箱----密码）
+  2. JSON / JSONL / ZIP：CPA 单/多文件、Sub2API (sub2api-data) 与 Codex Auth JSON（自动验证或 refresh_token 续期直入 Codex 原生号池）
+注：TXT 账号沿用 DSH 后台 HTTP 密码 + TOTP 授权；CPA/Sub2API JSON 直接验证或续期 OAuth 令牌，均不打开登录浏览器。
 `);
 };
 if (args.includes("--help") || args.includes("-h")) { showHelp(); process.exit(0); }
