@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.8.2-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.8.3-a36207)](./package.json)
 
 ---
 
@@ -226,6 +226,16 @@ https://github.com/shangyuan006/magpie-gptfree-up
    - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
 
 ## 更新日志
+
+### v0.8.3（多代理与 Mihomo 托管专项审查修复：防续期漏 IP、Mihomo 内核时序与镜像下载兜底）
+
+- **修复续期/OAuth 返回裸记录漏宿主机 IP（`lib/pool-vault.mjs`、`lib/codex-pool.mjs`、`lib/web-oauth.mjs`）**：`upsertPool` 返回合并后的权威记录 `record`，`renewAccount` 与 `web-oauth` 统一透传含最新 `proxy`/`proxyNode` 的完整记录，阻断 5 条下游刷新/回退/生图路径退化直连。
+- **Mihomo 真实内核启动竞态与 `cache.db` 串号修复（`lib/mihomo-manager.mjs`、`lib/gui-service.mjs`）**：生成配置显式关闭 `profile.store-selected: false` 并写入 `default-selected`；启动与探测阶段轮询 `/providers/proxies/sub` 等待 provider 加载完毕后再带重试锁定分组；`ensureMihomoRunning` 移入 `withRootLock` 锁内二次判活防并发误杀；启动未开订阅分支同步回收残留 `mihomo.pid`。
+- **下载镜像兜底、IPv6 SSRF、长推理 SSE 与脱敏加固（`lib/mihomo-manager.mjs`、`lib/proxy-pool.mjs`、`lib/http-proxy.mjs`、`lib/pool-stats.mjs`、`python/image_worker.py`、`gui/app.js`）**：
+  - `ghfast.top` 等镜像遇到 `api.github.com` 403 时自动回退直连 API 或通过镜像拉取 `version.txt` 拼装下载链接，`gunzipSync` 增加 100 MiB 解压上限；
+  - 8×16-bit 完整 IPv6 SSRF 解析拦截全部映射/SIIT/NAT64/6to4 地址，直连 DNS 失败直接拒绝；
+  - `proxyFetch` 代理分支收到响应头即清除首包超时，修复高推理模型思考 >45s 误断流；SOCKS5 正确编码 IPv4/IPv6 目标并剥离 IP 字面量 SNI 与 HTTP `#fragment`；
+  - 统一扩展 `socks5(h)://` 凭据脱敏至统计/测活/Python 错误日志；顶层 `payload:` 自动规范为 `proxies:` 并兼容多行 Flow YAML；GUI 保存失败不再清空用户输入，追加手动代理自动顺延序号。
 
 ### v0.8.2（v0.8 全仓深度审查修复：Mihomo 真实转发、Docker 稳定运行态与全链路代理防漏）
 

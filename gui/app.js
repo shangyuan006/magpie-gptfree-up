@@ -1527,7 +1527,7 @@
   }
 
   async function saveProxyPoolPatch(patch, okMessage) {
-    if (proxyPoolBusy) return;
+    if (proxyPoolBusy) return false;
     setProxyPoolBusy(true);
     try {
       const data = await api("proxy-pool/settings", patch);
@@ -1536,9 +1536,11 @@
       await loadPool();
       if (data.warning) notice(`${okMessage}（注意：${data.warning}）`, true);
       else notice(okMessage);
+      return true;
     } catch (err) {
       notice("保存代理分流配置失败：" + err.message, true);
       await loadProxyPool();
+      return false;
     } finally {
       setProxyPoolBusy(false);
     }
@@ -2211,8 +2213,8 @@
         notice("请先在文本框中粘贴至少一条 http(s):// 或 socks5(h):// 代理地址", true);
         return;
       }
-      await saveProxyPoolPatch({ manualText: text, manualMode: "append" }, "已追加保存到手动代理池");
-      if ($("manualProxiesInput")) $("manualProxiesInput").value = "";
+      const savedOk = await saveProxyPoolPatch({ manualText: text, manualMode: "append" }, "已追加保存到手动代理池");
+      if (savedOk && $("manualProxiesInput")) $("manualProxiesInput").value = "";
     });
     $("clearManualProxiesBtn")?.addEventListener("click", () => {
       if (!requireInlineConfirm($("clearManualProxiesBtn"), "clear-manual-proxies", "再次点击确认清空", "清空手动池")) {
@@ -2228,7 +2230,7 @@
         nextSubOn ? "已开启订阅转换托管" : "已关闭订阅转换并立即停止 Mihomo 释放端口",
       );
     });
-    $("saveSubSettingsBtn")?.addEventListener("click", () => {
+    $("saveSubSettingsBtn")?.addEventListener("click", async () => {
       const subPatch = {
         includePattern: ($("subIncludeInput")?.value || "").trim(),
         excludePattern: ($("subExcludeInput")?.value || "").trim(),
@@ -2240,9 +2242,11 @@
       if (rawUrl) subPatch.url = rawUrl;
       const rawFp = ($("subFetchProxyInput")?.value || "").trim();
       if (rawFp) subPatch.fetchProxy = rawFp;
-      void saveProxyPoolPatch({ subscription: subPatch }, "订阅配置已保存");
-      if ($("subUrlInput")) $("subUrlInput").value = "";
-      if ($("subFetchProxyInput")) $("subFetchProxyInput").value = "";
+      const savedOk = await saveProxyPoolPatch({ subscription: subPatch }, "订阅配置已保存");
+      if (savedOk) {
+        if ($("subUrlInput")) $("subUrlInput").value = "";
+        if ($("subFetchProxyInput")) $("subFetchProxyInput").value = "";
+      }
     });
     $("clearSubFetchProxyBtn")?.addEventListener("click", () => {
       if (!requireInlineConfirm($("clearSubFetchProxyBtn"), "clear-sub-fp", "确认清空拉取代理", "清空拉取代理")) {

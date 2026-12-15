@@ -317,8 +317,8 @@ def _sanitize_error_text(text: str, limit: int = 300) -> str:
     if not s:
         return "Image generation failed"
     s = re.sub(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?", "[redacted-token]", s)
+    s = re.sub(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"'<>]+", "[url]", s)
     s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[redacted-email]", s)
-    s = re.sub(r"https?://[^\s\"'<>]+", "[url]", s)
     s = re.sub(r"<[^>]+>", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     if not s:
