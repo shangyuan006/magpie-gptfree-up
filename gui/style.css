@@ -294,3 +294,15 @@ footer { text-align: center; margin-top: 18px; color: var(--muted); font-size: 1
 @media (max-width: 720px) {
   .channel-cards { grid-template-columns: 1fr }
 }
+
+/* --- v0.8.0 opt-in per-account proxy pool & subscription manager --- */
+.proxy-off-box { margin-top: 12px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 10px; background: var(--bg); color: var(--muted); font-size: 13px; line-height: 1.6 }
+.proxy-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 14px 16px; margin-top: 14px }
+.proxy-card h3 { margin: 0 0 4px; font-size: 14.5px }
+.proxy-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); margin: 10px 0 }
+.proxy-list-box { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); max-height: 240px; overflow: auto }
+.proxy-item-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; flex-wrap: wrap }
+.proxy-item-row:last-child { border-bottom: none }
+.proxy-select { max-width: 170px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); font-size: 11.5px }
+.pill.proxy-ok { background: var(--good-bg); color: var(--good) }
+.pill.proxy-bad { background: var(--bad-bg); color: var(--bad) }

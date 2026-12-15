@@ -32,6 +32,7 @@
         <button type="button" role="tab" class="tab active" aria-selected="true" data-tab="import">批量导入</button>
         <button type="button" role="tab" class="tab" aria-selected="false" data-tab="pool">我的账号池 <span id="poolCount" class="count">—</span></button>
         <button type="button" role="tab" class="tab" aria-selected="false" data-tab="stats">额度统计</button>
+        <button type="button" role="tab" class="tab" aria-selected="false" data-tab="proxies">多代理分流 <span id="proxyTabBadge" class="count">关</span></button>
         <button type="button" role="tab" class="tab" aria-selected="false" data-tab="policy">轮转策略与日志</button>
       </div>
       <section id="importPanel" class="panel" role="tabpanel">
@@ -352,6 +353,118 @@
           </select>
         </div>
         <div id="logView" class="log-view" role="log" aria-live="polite">加载中…</div>
+      </section>
+
+      <section id="proxiesPanel" class="panel hidden" role="tabpanel">
+        <div class="section-head">
+          <div>
+            <h2>按账号多代理分流与订阅托管</h2>
+            <p class="muted tiny">默认关闭（零额外进程与内存）。开启后支持同时使用<strong>手动 HTTP/SOCKS5 代理池</strong>与 <strong>Clash / V2Ray 订阅转换（Mihomo 本地多端口）</strong>，让每个账号长期固定走独立出口 IP。</p>
+          </div>
+          <label class="priority-switch" title="开启或关闭按账号多代理分流">
+            <input type="checkbox" id="proxyPoolEnabled" aria-label="启用按账号多代理分流">
+            <span class="switch-track"></span>
+            <span id="proxyPoolSwitchLabel" class="switch-label">已关闭</span>
+          </label>
+        </div>
+
+        <div id="proxyPoolOffNotice" class="proxy-off-box">
+          当前「多代理分流」处于<strong>关闭状态</strong>：所有账号统一沿用原有全局代理 / 环境变量，不启动 Mihomo 子进程，不监听任何额外端口。需要使用时打开右上角总开关即可（已有账号绑定关系会保留）。
+        </div>
+
+        <div id="proxyPoolBody" class="hidden">
+          <div class="proxy-card">
+            <div class="section-head">
+              <div>
+                <h3>01 · 手动 HTTP / SOCKS5 代理池（零依赖，无需 Mihomo）</h3>
+                <p class="muted tiny">每行一条，支持 <code>http(s)://</code>、<code>socks5(h)://</code> 及账密，也支持 <code>备注 | URL</code> 格式；保存后即可直接分配给账号。</p>
+              </div>
+              <button id="saveManualProxiesBtn" type="button" class="btn primary small">保存手动代理池</button>
+            </div>
+            <textarea id="manualProxiesInput" rows="4" spellcheck="false" autocomplete="off" placeholder="美国家宽1 | socks5://user:pass@1.2.3.4:1080&#10;日本住宅2 | http://5.6.7.8:7890"></textarea>
+            <div id="manualProxiesList" class="proxy-list-box muted tiny">暂未配置手动代理</div>
+          </div>
+
+          <div class="proxy-card">
+            <div class="section-head">
+              <div>
+                <h3>02 · Clash / V2Ray 订阅转换（Mihomo 本地托管）</h3>
+                <p class="muted tiny">兼容 Clash YAML 订阅与 Base64 VLESS / VMess / Trojan / SS / Hysteria2 订阅，自动在 <code>127.0.0.1</code> 映射独立端口（不对外暴露，关闭开关立即停服释放端口）。</p>
+              </div>
+              <label class="priority-switch" title="独立开关：仅开启时启动 Mihomo 托管">
+                <input type="checkbox" id="subEnabled" aria-label="启用订阅转换">
+                <span class="switch-track"></span>
+                <span id="subSwitchLabel" class="switch-label">订阅已关闭</span>
+              </label>
+            </div>
+
+            <div class="proxy-status-bar">
+              <span id="mihomoStatusBadge" class="muted tiny">正在检测 Mihomo 核心…</span>
+              <div class="pool-actions">
+                <input id="subMirrorInput" type="text" class="pool-proxy" spellcheck="false" autocomplete="off" placeholder="可选 GitHub 镜像前缀（如 https://ghfast.top/）">
+                <button id="downloadMihomoBtn" type="button" class="btn secondary small">一键下载 Mihomo 核心</button>
+              </div>
+            </div>
+
+            <div class="policy-grid">
+              <label class="proxy-label" for="subUrlInput">
+                <span>订阅链接（Clash YAML 或 V2Ray Base64，仅存本机 0600，留空表示保持已保存链接不变）</span>
+                <input id="subUrlInput" type="text" spellcheck="false" autocomplete="off" placeholder="https://example.com/api/v1/client/subscribe?token=...">
+              </label>
+              <label class="proxy-label" for="subFetchProxyInput">
+                <span>拉取订阅/下载核心用代理（可选，http(s)/socks5）</span>
+                <input id="subFetchProxyInput" type="text" spellcheck="false" autocomplete="off" placeholder="容器直连订阅不通时可填临时代理">
+              </label>
+              <label class="proxy-label" for="subIncludeInput">
+                <span>包含关键词（正则/竖线分隔，留空不限）</span>
+                <input id="subIncludeInput" type="text" spellcheck="false" autocomplete="off" placeholder="例如：美国|日本|新加坡|US|JP|SG">
+              </label>
+              <label class="proxy-label" for="subExcludeInput">
+                <span>排除关键词（默认排除香港/中国/信息行）</span>
+                <input id="subExcludeInput" type="text" spellcheck="false" autocomplete="off" placeholder="香港|澳门|中国|剩余|到期|HK|CN">
+              </label>
+              <label class="proxy-label" for="subMaxNodesInput">
+                <span>最多映射节点数（1～100，建议按号池规模设置）</span>
+                <input id="subMaxNodesInput" type="number" min="1" max="100" step="1" value="30" inputmode="numeric">
+              </label>
+              <label class="proxy-label" for="subMihomoBinInput">
+                <span>自定义 Mihomo 路径（可选，留空自动探测数据卷/PATH）</span>
+                <input id="subMihomoBinInput" type="text" spellcheck="false" autocomplete="off" placeholder="如 /data/gptfree/bin/mihomo">
+              </label>
+            </div>
+            <div class="actions">
+              <button id="saveSubSettingsBtn" type="button" class="btn secondary small">保存订阅配置</button>
+              <button id="refreshSubBtn" type="button" class="btn primary small">拉取订阅并启动/重载节点</button>
+              <span id="subStatusHint" class="muted tiny"></span>
+            </div>
+            <div id="subNodesList" class="proxy-list-box muted tiny">尚未拉取订阅节点</div>
+          </div>
+
+          <div class="proxy-card">
+            <div class="section-head">
+              <div>
+                <h3>03 · 账号固定绑定与出口 IP 去重测活</h3>
+                <p class="muted tiny">一键把号池账号均衡固定绑定到不同出口，也可到「我的账号池」给单个账号手动指定出口；测活走 <code>chatgpt.com/cdn-cgi/trace</code>（不消耗任何额度），自动识别共享同一出口 IP 的节点。</p>
+              </div>
+              <span id="proxySummaryText" class="muted tiny"></span>
+            </div>
+            <div class="toolbar">
+              <select id="assignSourceSelect" class="log-limit" aria-label="分配代理来源">
+                <option value="all">合并全部可用代理（手动 + 订阅）</option>
+                <option value="manual">仅使用手动 HTTP/SOCKS5 代理池</option>
+                <option value="subscription">仅使用订阅节点</option>
+              </select>
+              <select id="assignModeSelect" class="log-limit" aria-label="分配策略">
+                <option value="unassigned">仅给未绑定账号补齐分配</option>
+                <option value="all">全部账号重新均衡分配</option>
+              </select>
+              <button id="autoAssignProxiesBtn" type="button" class="btn primary small">一键均衡固定分配</button>
+              <button id="testAllProxiesBtn" type="button" class="btn secondary small">⚡ 测活并检测重复出口 IP</button>
+              <button id="clearAllProxiesBtn" type="button" class="btn secondary small">清除全部账号绑定</button>
+            </div>
+            <div id="proxyTestResults" class="proxy-list-box hidden"></div>
+          </div>
+        </div>
       </section>
       <div id="notice" class="notice hidden" role="status"></div>
     </main>

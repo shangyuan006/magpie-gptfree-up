@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.7.3-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.8.0-a36207)](./package.json)
 
 ---
 
@@ -226,6 +226,20 @@ https://github.com/shangyuan006/magpie-gptfree-up
    - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
 
 ## 更新日志
+
+### v0.8.0（按账号多代理分流、手动 HTTP/SOCKS5 代理池与 Clash / V2Ray 订阅托管）
+
+- **默认关闭、两级手动开关（零额外开销）**：
+  - 新增「**多代理分流**」标签页，默认**总开关关闭**（不启进程、不占内存、不监听额外端口，完全沿用原有全局代理与 `MAGPIE_GPTFREE_PROXY`）；
+  - 开启总开关后可直接使用 **手动 HTTP(S) / SOCKS5(H) 代理池**（无需任何外部二进制）；只有手动开启独立的「**启用订阅转换**」子开关后才会启动托管的 Mihomo 进程，关闭任一开关立即停服并释放本地端口，同时保留账号既有绑定关系。
+- **手动代理池 + Clash / V2Ray 订阅统一融合（`lib/proxy-pool.mjs`、`lib/mihomo-manager.mjs`）**：
+  - 手动代理池支持多行 `http(s)://` / `socks5(h)://`（含账密与 `备注 | URL` 格式）；
+  - 订阅托管原生兼容 **Clash YAML 订阅**与 **Base64 V2Ray/URI 订阅**（VLESS / REALITY / VMess / Trojan / SS / Hysteria2 等），内置 SSRF 防护与包含/排除关键词过滤（默认排除香港/中国/套餐提示行），按需在 `127.0.0.1` 映射独立多端口并强制 `allow-lan: false` + `MATCH,REJECT` 防漏流；
+  - 支持自动探测 `MAGPIE_GPTFREE_MIHOMO_BIN` / 数据卷 `bin/mihomo` / 系统 `PATH`，也可在 GUI 按需点击「一键下载 Mihomo 核心」（支持可选 GitHub 镜像前缀与下载代理，不打进插件仓库）。
+- **单账号固定绑定、全链路透传与出口 IP 去重测活**：
+  - 加密金库 `lib/pool-vault.mjs` 新增每账号独立 `proxy` / `proxyNode` 字段（刷新与重复导入自动保留），支持一键均衡固定分配（合并池 / 仅手动 / 仅订阅）以及在「我的账号池」对单账号自由改绑；
+  - 全链路打通 Codex `/responses`、Web 对话、生图、`renewAccount`、`discoverPoolModels`、自动续期、额度巡检与单号测速；当账号绑定的订阅节点离线时强制 **Fail-Closed** 阻止直连防漏宿主机 IP；
+  - 新增 `chatgpt.com/cdn-cgi/trace` 轻量测活（不消耗任何额度），展示各出口延迟、地区与脱敏 IP，并自动标注共享同一落地出口 IP 的重复节点。
 
 ### v0.7.3（全仓安全、防丢号与双通道运行态深度修复）
 

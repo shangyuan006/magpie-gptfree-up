@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createPoolConnector, POOL_MARKER, POOL_PROVIDER } from "./lib/pool-connection.mjs";
 import { nativeImportMethod, webOAuthMethod } from "./lib/provider-native-signin.mjs";
 import { readAutoRefreshSettings, startAutoRefresh } from "./lib/auto-refresh.mjs";
+import "./lib/mihomo-manager.mjs";
 
 let sharedClient = null;
 let sharedConnector = null;
