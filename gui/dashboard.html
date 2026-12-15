@@ -406,28 +406,28 @@
               </div>
             </div>
 
-            <div class="policy-grid">
-              <label class="proxy-label" for="subUrlInput">
+            <div class="proxy-form-grid">
+              <label class="proxy-field proxy-field-full" for="subUrlInput">
                 <span>订阅链接（Clash YAML 或 V2Ray Base64，仅存本机 0600，留空表示保持已保存链接不变）</span>
                 <input id="subUrlInput" type="text" spellcheck="false" autocomplete="off" placeholder="https://example.com/api/v1/client/subscribe?token=...">
               </label>
-              <label class="proxy-label" for="subFetchProxyInput">
-                <span>拉取订阅/下载核心用代理（可选，http(s)/socks5）</span>
-                <input id="subFetchProxyInput" type="text" spellcheck="false" autocomplete="off" placeholder="容器直连订阅不通时可填临时代理">
-              </label>
-              <label class="proxy-label" for="subIncludeInput">
+              <label class="proxy-field" for="subIncludeInput">
                 <span>包含关键词（正则/竖线分隔，留空不限）</span>
                 <input id="subIncludeInput" type="text" spellcheck="false" autocomplete="off" placeholder="例如：美国|日本|新加坡|US|JP|SG">
               </label>
-              <label class="proxy-label" for="subExcludeInput">
+              <label class="proxy-field" for="subExcludeInput">
                 <span>排除关键词（默认排除香港/中国/信息行）</span>
                 <input id="subExcludeInput" type="text" spellcheck="false" autocomplete="off" placeholder="香港|澳门|中国|剩余|到期|HK|CN">
               </label>
-              <label class="proxy-label" for="subMaxNodesInput">
+              <label class="proxy-field" for="subMaxNodesInput">
                 <span>最多映射节点数（1～100，建议按号池规模设置）</span>
                 <input id="subMaxNodesInput" type="number" min="1" max="100" step="1" value="30" inputmode="numeric">
               </label>
-              <label class="proxy-label" for="subMihomoBinInput">
+              <label class="proxy-field" for="subFetchProxyInput">
+                <span>拉取订阅/下载核心用代理（可选，http(s)/socks5）</span>
+                <input id="subFetchProxyInput" type="text" spellcheck="false" autocomplete="off" placeholder="容器直连订阅不通时可填临时代理">
+              </label>
+              <label class="proxy-field proxy-field-full" for="subMihomoBinInput">
                 <span>自定义 Mihomo 路径（可选，留空自动探测数据卷/PATH）</span>
                 <input id="subMihomoBinInput" type="text" spellcheck="false" autocomplete="off" placeholder="如 /data/gptfree/bin/mihomo">
               </label>

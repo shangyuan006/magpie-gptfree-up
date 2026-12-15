@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.8.0-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.8.1-a36207)](./package.json)
 
 ---
 
@@ -226,6 +226,11 @@ https://github.com/shangyuan006/magpie-gptfree-up
    - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
 
 ## 更新日志
+
+### v0.8.1（多代理分流页面表单排版与深浅色输入框样式修复）
+
+- **修复「多代理分流」手动代理池输入框样式**：为 `#manualProxiesInput` 补齐全宽、主题配色、圆角边框与等宽字体，并将误用的未定义 CSS 变量 `var(--panel)` 修正为 `var(--card)`。
+- **修复订阅配置表单文字重叠**：改用独立两列自适应布局（`.proxy-form-grid` / `.proxy-field`，窄屏自动折叠为单列），长字段（订阅链接、自定义 Mihomo 路径）独占整行，标签正常换行并统一深浅色输入框样式；同步修正「轮转策略与日志」页 `.policy-grid` 数字输入框样式。
 
 ### v0.8.0（按账号多代理分流、手动 HTTP/SOCKS5 代理池与 Clash / V2Ray 订阅托管）
 

@@ -210,9 +210,11 @@ footer { text-align: center; margin-top: 18px; color: var(--muted); font-size: 1
 .strategy-card.selected .strategy-name .tick { opacity: 1 }
 .strategy-detail { color: var(--muted); font-size: 12px; line-height: 1.55 }
 .policy-options { display: flex; flex-direction: column; gap: 9px; margin: 12px 0 }
-.policy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0 }
-.policy-grid .proxy-label { margin: 0 }
-.policy-grid input[type="number"] { width: 100% }
+.policy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px 16px; margin: 12px 0 }
+.policy-grid .proxy-label { flex-direction: column; align-items: stretch; gap: 6px; margin: 0; min-width: 0 }
+.policy-grid .proxy-label span { white-space: normal; line-height: 1.45 }
+.policy-grid input[type="number"] { width: 100%; min-width: 0; padding: 7px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 12px }
+.policy-grid input[type="number"]:focus { border-color: var(--accent); outline: none }
 .log-toolbar { display: flex; align-items: center; gap: 14px; margin: 12px 0 10px; flex-wrap: wrap }
 .log-limit { border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 12px; padding: 6px 9px }
 .log-view { border: 1px solid var(--line); border-radius: 9px; background: var(--card); max-height: 420px; overflow: auto; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.75 }
@@ -297,12 +299,29 @@ footer { text-align: center; margin-top: 18px; color: var(--muted); font-size: 1
 
 /* --- v0.8.0 opt-in per-account proxy pool & subscription manager --- */
 .proxy-off-box { margin-top: 12px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 10px; background: var(--bg); color: var(--muted); font-size: 13px; line-height: 1.6 }
-.proxy-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 14px 16px; margin-top: 14px }
+.proxy-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 16px 18px; margin-top: 14px }
 .proxy-card h3 { margin: 0 0 4px; font-size: 14.5px }
-.proxy-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); margin: 10px 0 }
-.proxy-list-box { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); max-height: 240px; overflow: auto }
+.proxy-card code { background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-family: ui-monospace, "Cascadia Code", "Consolas", monospace; font-size: 11.5px }
+#manualProxiesInput { display: block; width: 100%; min-height: 112px; resize: vertical; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; color: var(--text); font: 12px/1.65 ui-monospace, "Cascadia Code", "Consolas", monospace; outline-offset: 2px }
+#manualProxiesInput:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); outline: none }
+#manualProxiesInput::placeholder { color: var(--muted); opacity: .65 }
+.proxy-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border-radius: 9px; background: var(--card); border: 1px solid var(--line); margin: 12px 0 }
+.proxy-status-bar .pool-actions { align-items: center; flex: 1 1 320px; justify-content: flex-end }
+.proxy-status-bar .pool-proxy { flex: 1 1 220px; min-width: 200px; max-width: 320px }
+.proxy-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 14px 0 }
+.proxy-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted) }
+.proxy-field-full { grid-column: 1 / -1 }
+.proxy-field > span { font-weight: 620; color: var(--text); white-space: normal; line-height: 1.45; overflow-wrap: anywhere }
+.proxy-field input[type="text"], .proxy-field input[type="number"] { width: 100%; min-width: 0; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font-size: 12.5px; line-height: 1.4 }
+.proxy-field input[type="text"]:focus, .proxy-field input[type="number"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); outline: none }
+.proxy-field input::placeholder { color: var(--muted); opacity: .65 }
+.proxy-list-box { margin-top: 10px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; background: var(--card); max-height: 240px; overflow: auto }
 .proxy-item-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; flex-wrap: wrap }
 .proxy-item-row:last-child { border-bottom: none }
 .proxy-select { max-width: 170px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); font-size: 11.5px }
 .pill.proxy-ok { background: var(--good-bg); color: var(--good) }
 .pill.proxy-bad { background: var(--bad-bg); color: var(--bad) }
+@media (max-width: 720px) {
+  .proxy-form-grid { grid-template-columns: 1fr }
+  .proxy-status-bar .pool-actions { justify-content: flex-start }
+}
