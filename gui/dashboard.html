@@ -377,9 +377,12 @@
             <div class="section-head">
               <div>
                 <h3>01 · 手动 HTTP / SOCKS5 代理池（零依赖，无需 Mihomo）</h3>
-                <p class="muted tiny">每行一条，支持 <code>http(s)://</code>、<code>socks5(h)://</code> 及账密，也支持 <code>备注 | URL</code> 格式；保存后即可直接分配给账号。</p>
+                <p class="muted tiny">每行一条，支持 <code>http(s)://</code>、<code>socks5(h)://</code> 及账密，也支持 <code>备注 | URL</code> 格式；默认追加写入不会覆盖已有代理，也可逐条删除或清空。</p>
               </div>
-              <button id="saveManualProxiesBtn" type="button" class="btn primary small">保存手动代理池</button>
+              <div class="pool-actions">
+                <button id="saveManualProxiesBtn" type="button" class="btn primary small">追加保存手动代理</button>
+                <button id="clearManualProxiesBtn" type="button" class="btn secondary small hidden">清空手动池</button>
+              </div>
             </div>
             <textarea id="manualProxiesInput" rows="4" spellcheck="false" autocomplete="off" placeholder="美国家宽1 | socks5://user:pass@1.2.3.4:1080&#10;日本住宅2 | http://5.6.7.8:7890"></textarea>
             <div id="manualProxiesList" class="proxy-list-box muted tiny">暂未配置手动代理</div>
@@ -435,6 +438,8 @@
             <div class="actions">
               <button id="saveSubSettingsBtn" type="button" class="btn secondary small">保存订阅配置</button>
               <button id="refreshSubBtn" type="button" class="btn primary small">拉取订阅并启动/重载节点</button>
+              <button id="clearSubFetchProxyBtn" type="button" class="btn secondary small hidden">清空拉取代理</button>
+              <button id="clearSubUrlBtn" type="button" class="btn secondary small hidden">清空订阅链接</button>
               <span id="subStatusHint" class="muted tiny"></span>
             </div>
             <div id="subNodesList" class="proxy-list-box muted tiny">尚未拉取订阅节点</div>

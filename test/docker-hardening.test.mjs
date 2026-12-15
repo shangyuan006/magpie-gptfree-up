@@ -316,9 +316,22 @@ test("http-proxy resolves env/NO_PROXY, masks credentials, and forwards HTTP req
     "http://host.docker.internal:7890",
   );
   assert.equal(
+    resolveEffectiveProxy("", "https://chatgpt.com/test", {
+      HTTPS_PROXY: "http://proxy.test:8080",
+      NO_PROXY: "chatgpt.com",
+    }),
+    "",
+  );
+  // Explicit per-account proxy must NOT be bypassed by env NO_PROXY (anti-IP-leak),
+  // while loopback targets still always bypass proxy.
+  assert.equal(
     resolveEffectiveProxy("http://proxy.test:8080", "https://chatgpt.com/test", {
       NO_PROXY: "chatgpt.com",
     }),
+    "http://proxy.test:8080",
+  );
+  assert.equal(
+    resolveEffectiveProxy("http://proxy.test:8080", "http://127.0.0.1:37986/ui", {}),
     "",
   );
 

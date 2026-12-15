@@ -259,9 +259,37 @@ def _resolve_tls_verify() -> bool | str:
     return True
 
 
+def _normalize_socks_proxy(proxy_url: str) -> str:
+    p = str(proxy_url or "").strip()
+    if p.lower().startswith("socks5://"):
+        return "socks5h://" + p[len("socks5://"):]
+    return p
+
+
+def _matches_no_proxy_chatgpt() -> bool:
+    raw = (os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or "").strip()
+    if not raw:
+        return False
+    for part in raw.split(","):
+        rule = part.strip().lower().split(":")[0]
+        if not rule:
+            continue
+        if rule == "*":
+            return True
+        if rule.startswith("."):
+            bare = rule[1:]
+            if "chatgpt.com" == bare or "chatgpt.com".endswith(rule):
+                return True
+        elif "chatgpt.com" == rule or "chatgpt.com".endswith("." + rule):
+            return True
+    return False
+
+
 def resolve_proxy(custom_proxy: str = "") -> str:
     if custom_proxy and str(custom_proxy).strip():
-        return str(custom_proxy).strip()
+        return _normalize_socks_proxy(str(custom_proxy).strip())
+    if _matches_no_proxy_chatgpt():
+        return ""
     for env_key in (
         "MAGPIE_GPTFREE_PROXY",
         "HTTPS_PROXY",
@@ -273,7 +301,7 @@ def resolve_proxy(custom_proxy: str = "") -> str:
     ):
         val = os.environ.get(env_key, "").strip()
         if val:
-            return val
+            return _normalize_socks_proxy(val)
     if os.environ.get("MAGPIE_GPTFREE_AUTO_LOCAL_PROXY", "").strip() == "1":
         for port in (7890, 7897, 10809, 10808):
             try:
@@ -2418,7 +2446,7 @@ def run_daemon_loop(session_pool: Optional[WorkerSessionPool] = None) -> None:
                 prx = str(data.get("proxy") or "").strip() if isinstance(data, dict) else ""
                 warm_session = pool.acquire(tok, prx) if tok else None
                 result = handle_payload(data, session=warm_session)
-                if not result.get("ok") and int(result.get("http_status") or 0) in (401, 403):
+                if not result.get("ok") and int(result.get("http_status") or 0) in (401, 403, 502, 503, 504):
                     pool.evict(tok, prx)
                 out = {"id": req_id, **result} if req_id else result
             except Exception as exc:

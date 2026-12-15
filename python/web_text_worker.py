@@ -1208,7 +1208,7 @@ def run_text_daemon_loop(session_pool: Optional[WorkerSessionPool] = None) -> No
                 on_delta=emit_delta if stream_events else None,
             )
             if not result.get("ok") and (
-                int(result.get("http_status") or 0) in (401, 403) or result.get("token_invalid")
+                int(result.get("http_status") or 0) in (401, 403, 502, 503, 504) or result.get("token_invalid")
             ):
                 pool.evict(tok, prx)
 

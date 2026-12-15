@@ -68,14 +68,14 @@ export const GPTFreeGuiPlugin = async (ctx, options) => {
   })).catch(() => {});
   guiRetry?.stop();
   guiRetry = null;
-  startGuiServer({ port, onPoolChange: () => connection.sync() }).catch((error) => {
+  startGuiServer({ port, onPoolChange: (syncOpts) => connection.sync(syncOpts) }).catch((error) => {
     void log("warn", "GPT号池 GUI service could not start (" +
       String(error?.message || error) + "); the pool provider stays available, " +
       "retrying in background until the port is free");
     if (!process.env.NODE_TEST_CONTEXT) {
       guiRetry = startGuiServerWithRetry({
         port,
-        onPoolChange: () => connection.sync(),
+        onPoolChange: (syncOpts) => connection.sync(syncOpts),
         onStarted: () => {
           void log("info", "GPT号池 GUI service started on 127.0.0.1:" + port);
         },

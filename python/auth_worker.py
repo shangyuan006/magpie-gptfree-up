@@ -82,10 +82,39 @@ def _resolve_tls_verify() -> bool | str:
     return True
 
 
+def _normalize_socks_proxy(proxy_url: str) -> str:
+    p = str(proxy_url or "").strip()
+    if p.lower().startswith("socks5://"):
+        return "socks5h://" + p[len("socks5://"):]
+    return p
+
+
+def _matches_no_proxy_openai() -> bool:
+    raw = (os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or "").strip()
+    if not raw:
+        return False
+    targets = ("auth.openai.com", "chatgpt.com")
+    for part in raw.split(","):
+        rule = part.strip().lower().split(":")[0]
+        if not rule:
+            continue
+        if rule == "*":
+            return True
+        if rule.startswith("."):
+            bare = rule[1:]
+            if any(t == bare or t.endswith(rule) for t in targets):
+                return True
+        elif any(t == rule or t.endswith("." + rule) for t in targets):
+            return True
+    return False
+
+
 def resolve_proxy(custom_proxy: str = "") -> str:
     """Resolve explicit or environment proxy without unsafe local port probing by default."""
     if custom_proxy and str(custom_proxy).strip():
-        return str(custom_proxy).strip()
+        return _normalize_socks_proxy(str(custom_proxy).strip())
+    if _matches_no_proxy_openai():
+        return ""
     for env_key in (
         "MAGPIE_GPTFREE_PROXY",
         "HTTPS_PROXY",
@@ -97,7 +126,7 @@ def resolve_proxy(custom_proxy: str = "") -> str:
     ):
         val = os.environ.get(env_key, "").strip()
         if val:
-            return val
+            return _normalize_socks_proxy(val)
     # Only probe common loopback proxy ports when explicitly opted in.
     # Silent probing is unsafe for credentials and breaks/stalls inside Docker containers.
     if os.environ.get("MAGPIE_GPTFREE_AUTO_LOCAL_PROXY", "").strip() == "1":

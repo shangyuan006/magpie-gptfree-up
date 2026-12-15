@@ -200,11 +200,16 @@ test("buildMihomoConfigYaml enforces loopback-only bindings, MATCH,REJECT and se
       { name: 'US "Quote" : Node', port: 18401 },
       { name: "JP-02", port: 18402 },
     ],
+    listenerAuth: { username: "magpie", password: "rnd_secret_password" },
   });
   assert(yaml.includes("bind-address: 127.0.0.1"));
   assert(yaml.includes("allow-lan: false"));
   assert(yaml.includes("MATCH,REJECT"));
-  assert(yaml.includes('proxy: "US \\"Quote\\" : Node"'));
+  assert(yaml.includes("proxy-groups:"));
+  assert(yaml.includes('name: "grp-0"'));
+  assert(yaml.includes('empty-fallback: "REJECT"'));
+  assert(yaml.includes('proxy: "grp-0"'));
+  assert(yaml.includes('username: "magpie"'));
   assert(yaml.includes("port: 18401"));
 
   const asset = selectMihomoReleaseAsset([

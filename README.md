@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.8.1-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.8.2-a36207)](./package.json)
 
 ---
 
@@ -226,6 +226,21 @@ https://github.com/shangyuan006/magpie-gptfree-up
    - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
 
 ## 更新日志
+
+### v0.8.2（v0.8 全仓深度审查修复：Mihomo 真实转发、Docker 稳定运行态与全链路代理防漏）
+
+- **Mihomo 订阅托管与代理传输 P0 修复（`lib/mihomo-manager.mjs`、`lib/http-proxy.mjs`、`lib/proxy-pool.mjs`）**：
+  - 生成配置新增每端口独立 `select` 策略组（`empty-fallback: "REJECT"`）与每实例随机本地端口账密，就绪后通过控制器 `PUT /proxies/grp-i` 精确锁定目标节点，修复真实 Mihomo 下 `listeners[].proxy` 找不到 `proxy-providers` 节点导致转发失败的问题；
+  - `isExecutableFile` 补齐 `stat().isFile()` 校验、`spawnMihomoProcess` 补齐 `child.once("error")` 防止异常二进制触发宿主无限崩溃循环；
+  - `proxyFetch` 为代理分支补齐受控 3xx 重定向跟随（修复代理下 GitHub Release 302 下载 Mihomo 必败）与逐跳 SSRF 校验；`openSocks5Tunnel` 为握手阶段补齐超时防挂死；
+  - 彻底脱敏订阅链接路径 Token（`${protocol}//${host}/***`）与代理 Query 凭据，加固 SSRF（覆盖私网、CGNAT/云元数据、IPv4-mapped IPv6 与 DNS 解析校验）、HTTPS 镜像校验、Release SHA256 校验与 `mihomoBin` 文件名限制；
+  - 新增按目录互斥锁、`stopMihomo` 优雅等待退出、`mihomo.pid` + `/proc/<pid>/cmdline` 容器热重载孤儿进程回收、保留脱敏崩溃日志及 `ensureMihomoRunning` 单飞自愈；修复 Clash `proxy-groups` 前置劫持、行尾注释/`&anchor`/`payload:`/`ssr://` 等订阅解析边界。
+- **核心号池、双通道与 Python 守护进程修复（`lib/codex-pool.mjs`、`lib/pool-vault.mjs`、`lib/chatgpt-web-text.mjs`、`lib/chatgpt-web-image.mjs`、`lib/importer.mjs`、`lib/pool-stats.mjs`、`python/*.py`）**：
+  - 修复 `discoverPoolModels` 覆盖 `opts.proxy` 漏 IP、`renewAccount` / `mergeVaultRecord` 复活旧代理与互斥字段并存、以及纯 Codex OAuth 遇 Web 401 误轮换 `refresh_token`；
+  - 补齐非 429 故障冷却与 failover 粘性槽位迁移、混合池 Codex 子集独立轮转、瞬时 OAuth 续期错误与永久 401 区分、重导既有账号遵守已绑代理、Python 502/503/504 驱逐坏死 Session、`NO_PROXY`/`socks5h://` 归一化及 Docker 默认双 worker 并发。
+- **GUI 交互与数据一致性修复（`lib/gui-service.mjs`、`gui/dashboard.html`、`gui/app.js`、`gui/style.css`、`lib/pool-connection.mjs`、`lib/cpa-export.mjs`、`lib/credentials.mjs`）**：
+  - 手动代理改为追加保存 + 逐条删除 + 独立清空，修复孤儿手动代理下拉框解绑、关闭订阅开关后误分配旧节点、刷新订阅同步保存全部表单字段与首屏/统计页下拉框消失问题；
+  - 修复「清理死号」条件、`/api/sync` 强制重推 Providers、`remaining: 0` 无 `restoreAt` 永久限流、CPA 导出同名碰撞、5 列 `邮箱链接----JWT` 识别与窄屏按钮裁切。
 
 ### v0.8.1（多代理分流页面表单排版与深浅色输入框样式修复）
 

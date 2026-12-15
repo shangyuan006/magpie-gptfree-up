@@ -1188,7 +1188,7 @@
       if (data?.proxyPoolEnabled) {
         const proxyPill = el(
           "span",
-          "pill " + (account.proxyReady === false ? "proxy-bad" : (account.proxyMode && account.proxyMode !== "global" ? "proxy-ok" : "")),
+          "pill " + (account.proxyReady === false ? "proxy-bad" : (account.proxyMode && account.proxyMode !== "global" ? "proxy-ok" : "neutral")),
           account.proxyDisplay || "跟随全局代理",
         );
         proxyPill.title = account.proxyReady === false
@@ -1212,6 +1212,9 @@
         addOpt("global:", "代理：跟随全局", account.proxyMode === "global");
         for (const m of lastProxyPoolSnapshot.manualProxies || []) {
           addOpt("manual:" + m.id, "手动：" + m.label, account.proxyMode === "manual" && account.proxyId === m.id);
+        }
+        if (account.proxyMode === "manual" && !account.proxyId) {
+          addOpt("manual-orphan:", "手动（已移除）：" + (account.proxyDisplay || "旧代理"), true);
         }
         for (const n of lastProxyPoolSnapshot.subscription?.nodes || []) {
           addOpt("node:" + n.name, "订阅：" + n.name, account.proxyMode === "subscription" && account.proxyNode === n.name);
@@ -1349,6 +1352,7 @@
         softCapPercent: data.softCapPercent,
         stickySlots: data.stickySlots,
         channelStats: data.channelStats,
+        proxyPoolEnabled: data.proxyPoolEnabled,
         summary: {
           total: data.total,
           valid: (data.accounts || []).filter((a) => a.tokenState === "unexpired_unverified").length,
@@ -1384,6 +1388,7 @@
 
   function renderProxyPool(data) {
     if (!data) return;
+    const hadPrevious = Boolean(lastProxyPoolSnapshot);
     lastProxyPoolSnapshot = data;
     const on = data.enabled === true;
     const sub = data.subscription || {};
@@ -1405,6 +1410,8 @@
         ? `已保存：${sub.fetchProxyDisplay}（留空保持不变）`
         : "容器直连订阅不通时可填临时代理";
     }
+    hidden("clearSubFetchProxyBtn", !sub.hasFetchProxy);
+    hidden("clearSubUrlBtn", !sub.hasUrl);
     if ($("subIncludeInput") && document.activeElement !== $("subIncludeInput")) {
       $("subIncludeInput").value = sub.includePattern || "";
     }
@@ -1440,16 +1447,28 @@
     }
 
     const manualHost = $("manualProxiesList");
+    const mList = data.manualProxies || [];
+    hidden("clearManualProxiesBtn", !mList.length);
     if (manualHost) {
-      const mList = data.manualProxies || [];
       if (!mList.length) {
         manualHost.replaceChildren(el("div", "muted tiny", "暂未配置手动 HTTP/SOCKS5 代理"));
       } else {
         manualHost.replaceChildren(...mList.map((m) => {
           const row = el("div", "proxy-item-row");
           const left = el("span", "", `${m.label} · ${m.displayUrl}${m.hasAuth ? "（含账密）" : ""}`);
-          const right = el("span", "pill", `已绑 ${m.assignedCount || 0} 个号`);
-          row.append(left, right);
+          const rightWrap = el("span", "proxy-item-actions");
+          const countPill = el("span", "pill neutral", `已绑 ${m.assignedCount || 0} 个号`);
+          const delBtn = el("button", "btn secondary small", "删除");
+          delBtn.type = "button";
+          delBtn.addEventListener("click", () => {
+            if (!requireInlineConfirm(delBtn, `del-manual-${m.id}`, "确认删除", "删除")) {
+              notice(`再次点击确认删除手动代理「${m.label}」`);
+              return;
+            }
+            void saveProxyPoolPatch({ removeManualId: m.id }, `已移除手动代理「${m.label}」`);
+          });
+          rightWrap.append(countPill, delBtn);
+          row.append(left, rightWrap);
           return row;
         }));
       }
@@ -1464,11 +1483,10 @@
         subHost.replaceChildren(...nList.map((n) => {
           const row = el("div", "proxy-item-row");
           const left = el("span", "", `${n.name}（${n.type || "proxy"}）· 127.0.0.1:${n.port || "—"}`);
-          const rightWrap = el("span", "");
+          const rightWrap = el("span", "proxy-item-actions");
           rightWrap.append(
-            el("span", "pill " + (n.live ? "proxy-ok" : ""), n.live ? "监听中" : "未启动"),
-            document.createTextNode(" "),
-            el("span", "pill", `已绑 ${n.assignedCount || 0} 个号`),
+            el("span", "pill " + (n.live ? "proxy-ok" : "neutral"), n.live ? "监听中" : "未启动"),
+            el("span", "pill neutral", `已绑 ${n.assignedCount || 0} 个号`),
           );
           row.append(left, rightWrap);
           return row;
@@ -1480,6 +1498,11 @@
       const s = data.summary;
       $("proxySummaryText").textContent =
         `号池共 ${s.totalAccounts} 个号（未绑 ${s.unassignedCount}）· 手动代理 ${s.manualCount} 条 · 订阅节点 ${s.subscriptionNodeCount} 个`;
+    }
+
+    // Re-render account pool if it loaded before proxyPoolSnapshot arrived (first-paint race).
+    if (!hadPrevious && lastPoolSnapshot) {
+      renderPoolView({ ...lastPoolSnapshot, proxyPoolEnabled: on });
     }
   }
 
@@ -1493,8 +1516,9 @@
   function setProxyPoolBusy(next) {
     proxyPoolBusy = next;
     for (const id of [
-      "proxyPoolEnabled", "saveManualProxiesBtn", "subEnabled",
+      "proxyPoolEnabled", "saveManualProxiesBtn", "clearManualProxiesBtn", "subEnabled",
       "downloadMihomoBtn", "saveSubSettingsBtn", "refreshSubBtn",
+      "clearSubFetchProxyBtn", "clearSubUrlBtn",
       "autoAssignProxiesBtn", "testAllProxiesBtn", "clearAllProxiesBtn",
     ]) {
       const node = $(id);
@@ -1507,6 +1531,7 @@
     setProxyPoolBusy(true);
     try {
       const data = await api("proxy-pool/settings", patch);
+      hidden("proxyTestResults", true);
       renderProxyPool(data);
       await loadPool();
       if (data.warning) notice(`${okMessage}（注意：${data.warning}）`, true);
@@ -1544,12 +1569,17 @@
     try {
       const payload = {
         url: ($("subUrlInput")?.value || "").trim(),
+        fetchProxy: ($("subFetchProxyInput")?.value || "").trim(),
         includePattern: ($("subIncludeInput")?.value || "").trim(),
         excludePattern: ($("subExcludeInput")?.value || "").trim(),
         maxNodes: Number($("subMaxNodesInput")?.value || 30),
+        mihomoBin: ($("subMihomoBinInput")?.value || "").trim(),
+        downloadMirror: ($("subMirrorInput")?.value || "").trim(),
       };
       const data = await api("proxy-pool/subscription/refresh", payload);
       if ($("subUrlInput")) $("subUrlInput").value = "";
+      if ($("subFetchProxyInput")) $("subFetchProxyInput").value = "";
+      hidden("proxyTestResults", true);
       renderProxyPool(data);
       await loadPool();
       const r = data.refreshed || {};
@@ -2175,15 +2205,21 @@
         nextOn ? "已开启按账号多代理分流" : "已关闭多代理分流并停止托管进程（账号绑定已保留）",
       );
     });
-    $("saveManualProxiesBtn")?.addEventListener("click", () => {
+    $("saveManualProxiesBtn")?.addEventListener("click", async () => {
       const text = $("manualProxiesInput")?.value || "";
-      if (!text.trim() && (lastProxyPoolSnapshot?.manualProxies?.length || 0) > 0) {
-        if (!requireInlineConfirm($("saveManualProxiesBtn"), "clear-manual-proxies", "再次点击确认清空手动池", "保存手动代理池")) {
-          notice("文本框为空；再次点击「保存手动代理池」将清空全部手动代理条目");
-          return;
-        }
+      if (!text.trim()) {
+        notice("请先在文本框中粘贴至少一条 http(s):// 或 socks5(h):// 代理地址", true);
+        return;
       }
-      void saveProxyPoolPatch({ manualText: text }, text.trim() ? "手动 HTTP/SOCKS5 代理池已保存" : "已清空手动代理池");
+      await saveProxyPoolPatch({ manualText: text, manualMode: "append" }, "已追加保存到手动代理池");
+      if ($("manualProxiesInput")) $("manualProxiesInput").value = "";
+    });
+    $("clearManualProxiesBtn")?.addEventListener("click", () => {
+      if (!requireInlineConfirm($("clearManualProxiesBtn"), "clear-manual-proxies", "再次点击确认清空", "清空手动池")) {
+        notice("再次点击「清空手动池」将移除全部手动代理条目");
+        return;
+      }
+      void saveProxyPoolPatch({ manualText: "" }, "已清空手动代理池");
     });
     $("subEnabled")?.addEventListener("change", () => {
       const nextSubOn = $("subEnabled").checked;
@@ -2206,6 +2242,21 @@
       if (rawFp) subPatch.fetchProxy = rawFp;
       void saveProxyPoolPatch({ subscription: subPatch }, "订阅配置已保存");
       if ($("subUrlInput")) $("subUrlInput").value = "";
+      if ($("subFetchProxyInput")) $("subFetchProxyInput").value = "";
+    });
+    $("clearSubFetchProxyBtn")?.addEventListener("click", () => {
+      if (!requireInlineConfirm($("clearSubFetchProxyBtn"), "clear-sub-fp", "确认清空拉取代理", "清空拉取代理")) {
+        notice("再次点击确认清空已保存的拉取订阅用代理");
+        return;
+      }
+      void saveProxyPoolPatch({ subscription: { clearFetchProxy: true } }, "已清空拉取订阅用代理");
+    });
+    $("clearSubUrlBtn")?.addEventListener("click", () => {
+      if (!requireInlineConfirm($("clearSubUrlBtn"), "clear-sub-url", "确认清空订阅链接", "清空订阅链接")) {
+        notice("再次点击确认清空已保存的订阅链接");
+        return;
+      }
+      void saveProxyPoolPatch({ subscription: { clearUrl: true } }, "已清空已保存的订阅链接");
     });
     $("downloadMihomoBtn")?.addEventListener("click", () => { void downloadMihomoNow(); });
     $("refreshSubBtn")?.addEventListener("click", () => { void refreshSubscriptionNow(); });
