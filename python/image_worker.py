@@ -20,6 +20,7 @@ import time
 import uuid
 import zlib
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Sequence
 from urllib.parse import urlparse
@@ -30,9 +31,20 @@ if str(SCRIPT_DIR) not in sys.path:
 
 try:
     from curl_cffi import requests
+    from curl_cffi.curl import CurlError
 except ImportError:
     requests = None
 
+    class CurlError(Exception):  # type: ignore[no-redef]
+        code = 0
+
+from utils.browser_profile import (
+    IMPERSONATE as BROWSER_IMPERSONATE,
+    SEC_CH_UA as BROWSER_SEC_CH_UA,
+    SEC_CH_UA_MOBILE as BROWSER_SEC_CH_UA_MOBILE,
+    SEC_CH_UA_PLATFORM as BROWSER_SEC_CH_UA_PLATFORM,
+    USER_AGENT as BROWSER_USER_AGENT,
+)
 from utils.turnstile import solve_turnstile_token
 from utils.web_pow import (
     DEFAULT_POW_SCRIPT,
@@ -43,11 +55,18 @@ from utils.web_pow import (
 
 DEFAULT_CLIENT_VERSION = "prod-a194cd50d4416d3c0b47c740f206b12ce60f5887"
 DEFAULT_CLIENT_BUILD_NUMBER = "6708908"
-DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"
-)
-DEFAULT_SEC_CH_UA = '"Microsoft Edge";v="143", "Chromium";v="143", "Not A(Brand";v="24"'
+DEFAULT_USER_AGENT = BROWSER_USER_AGENT
+DEFAULT_SEC_CH_UA = BROWSER_SEC_CH_UA
+DEFAULT_SEC_CH_UA_MOBILE = BROWSER_SEC_CH_UA_MOBILE
+DEFAULT_SEC_CH_UA_PLATFORM = BROWSER_SEC_CH_UA_PLATFORM
+
+_TLS_CONNECT_ERROR = 35
+_RECEIVE_ERROR = 56
+_IMAGE_RESULT_RESERVE_SECS = 15.0
+
+
+def _is_curl_error(exc: Exception, *codes: int) -> bool:
+    return isinstance(exc, CurlError) and getattr(exc, "code", None) in codes
 
 MAX_STDIN_BYTES = 48 * 1024 * 1024
 MAX_INPUT_IMAGES = 10
@@ -130,17 +149,53 @@ _QUOTA_EXHAUSTED_MARKERS = (
     "图片生成请求上限",
     "已达到 free 套餐",
     "已达到 free",
+    "目前额度不足",
     "用量上限",
     "额度已用完",
     "额度用完",
     "额度已耗尽",
     "image generation limit",
+    "image creation limit",
     "reached your image",
     "image generations left",
 )
 
-_RESET_AFTER_RE = re.compile(r"(\d+)\s*(天|小时|分钟|秒)\s*后重置")
+_IMAGE_QUOTA_NOTICES = (
+    re.compile(r"你已达到\s*(?:Free|Plus|Pro|Team)?\s*套餐的图像生成(?:请求)?上限", re.IGNORECASE),
+    re.compile(r"你的套餐目前额度不足[，,]?\s*(?:暂时)?无法(?:创建|生成)图像", re.IGNORECASE),
+    re.compile(r"目前额度不足[，,]?\s*(?:暂时)?无法(?:创建|生成)图像", re.IGNORECASE),
+    re.compile(r"图像生成(?:请求)?(?:已达|达到|超出).{0,16}上限", re.IGNORECASE),
+    re.compile(
+        r"(?:you(?:'ve| have)\s+reached|hit)\s+(?:your\s+|the\s+)?(?:(?:free|plus|pro|team)\s+)?(?:plan\s+)?(?:limit\s+for\s+)?image\s+(?:generation|creation)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"image\s+(?:generation|creation)\s+(?:request\s+)?limit\s+(?:has\s+been\s+)?reached", re.IGNORECASE),
+    re.compile(
+        r"your\s+plan\s+(?:currently\s+)?(?:doesn't|does\s+not)\s+have\s+enough.{0,40}(?:image|quota|limit|(?:create|generate)\s+images?)",
+        re.IGNORECASE,
+    ),
+)
+
+_RESET_AFTER_RE = re.compile(r"(\d+)\s*(天|小时|分钟|秒)\s*后(?:重置|恢复|可用|会有更多额度|再试)")
 _RESET_UNIT_SECONDS = {"天": 86400, "小时": 3600, "分钟": 60, "秒": 1}
+_RESET_AFTER_COMPOUND_ZH_RE = re.compile(
+    r"(?:(?:上限)?将在\s*)?"
+    r"(?:(?P<d>[0-9]{1,2})\s*天(?:\s*(?:零|又)?\s*(?P<dh>[0-9]{1,2})\s*(?:小时|钟头))?"
+    r"|(?P<h>[0-9]{1,3})\s*(?:小时|钟头)(?:\s*(?:零|又)?\s*(?P<hm>[0-9]{1,3})\s*分钟?)?"
+    r"|(?P<m>[0-9]{1,3})\s*分钟?)"
+    r"\s*后(?:重置|恢复|可用|会有更多额度|再试)"
+)
+_RESET_AFTER_COMPOUND_EN_RE = re.compile(
+    r"(?:resets?|available|try\s+again|after)\s+(?:in\s+)?"
+    r"(?:(?P<d>[0-9]{1,2})\s*days?(?:\s*(?:and|,)?\s*(?P<dh>[0-9]{1,2})\s*(?:hours?|hrs?))?"
+    r"|(?P<h>[0-9]{1,3})\s*(?:hours?|hrs?)(?:\s*(?:and|,)?\s*(?P<hm>[0-9]{1,3})\s*(?:minutes?|mins?))?"
+    r"|(?P<m>[0-9]{1,3})\s*(?:minutes?|mins?))",
+    re.IGNORECASE,
+)
+_RESET_CLOCK_ZH_RE = re.compile(
+    r"(?:(今天|明天|后天)\s*)?([01]?\d|2[0-3]):([0-5]\d)\s*(?:后|之后)?\s*(?:会有更多额度|可用|重置|恢复|再试)"
+)
+_SHANGHAI_TZ = timezone(timedelta(hours=8))
 
 
 class ImageWorkerError(RuntimeError):
@@ -249,6 +304,7 @@ class ConversationState:
     blocked: bool = False
     tool_invoked: bool | None = None
     turn_use_case: str = ""
+    interrupted: bool = False
 
 
 def _resolve_tls_verify() -> bool | str:
@@ -344,8 +400,11 @@ def _is_quota_exhausted(error_msg: str) -> bool:
     """
     if not error_msg:
         return False
-    low = str(error_msg).lower()
-    return any(marker in low for marker in _QUOTA_EXHAUSTED_MARKERS)
+    text = str(error_msg)
+    low = text.lower()
+    if any(marker in low for marker in _QUOTA_EXHAUSTED_MARKERS):
+        return True
+    return any(pat.search(text) for pat in _IMAGE_QUOTA_NOTICES)
 
 
 _RESET_AFTER_EN_RE = re.compile(
@@ -360,11 +419,26 @@ _EN_RESET_UNIT_SECONDS = {
 }
 
 
-def _parse_reset_after_seconds(error_msg: str) -> int | None:
-    """Turn "上限将在 23小时 后重置" or "resets in 23 hours" into seconds."""
+def _parse_reset_after_seconds(error_msg: str, *, now_dt: datetime | None = None) -> int | None:
+    """Parse Chinese/English relative or clock-time reset notices into seconds."""
     if not error_msg:
         return None
     text = str(error_msg)
+    zh_compound = _RESET_AFTER_COMPOUND_ZH_RE.search(text)
+    if zh_compound:
+        total = 0
+        if zh_compound.group("d"):
+            total += int(zh_compound.group("d")) * 86400
+            if zh_compound.group("dh"):
+                total += int(zh_compound.group("dh")) * 3600
+        elif zh_compound.group("h"):
+            total += int(zh_compound.group("h")) * 3600
+            if zh_compound.group("hm"):
+                total += int(zh_compound.group("hm")) * 60
+        elif zh_compound.group("m"):
+            total += int(zh_compound.group("m")) * 60
+        if total > 0:
+            return total
     match = _RESET_AFTER_RE.search(text)
     if match:
         try:
@@ -374,6 +448,21 @@ def _parse_reset_after_seconds(error_msg: str) -> int | None:
                 return seconds
         except (TypeError, ValueError):
             pass
+    en_compound = _RESET_AFTER_COMPOUND_EN_RE.search(text)
+    if en_compound:
+        total = 0
+        if en_compound.group("d"):
+            total += int(en_compound.group("d")) * 86400
+            if en_compound.group("dh"):
+                total += int(en_compound.group("dh")) * 3600
+        elif en_compound.group("h"):
+            total += int(en_compound.group("h")) * 3600
+            if en_compound.group("hm"):
+                total += int(en_compound.group("hm")) * 60
+        elif en_compound.group("m"):
+            total += int(en_compound.group("m")) * 60
+        if total > 0:
+            return total
     en_match = _RESET_AFTER_EN_RE.search(text)
     if en_match:
         try:
@@ -382,6 +471,23 @@ def _parse_reset_after_seconds(error_msg: str) -> int | None:
             if seconds > 0:
                 return seconds
         except (TypeError, ValueError):
+            pass
+    clock_match = _RESET_CLOCK_ZH_RE.search(text)
+    if clock_match:
+        try:
+            day_word, hh, mm = clock_match.group(1), int(clock_match.group(2)), int(clock_match.group(3))
+            base = (now_dt.astimezone(_SHANGHAI_TZ) if now_dt is not None else datetime.now(_SHANGHAI_TZ))
+            target = base.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if day_word == "明天":
+                target += timedelta(days=1)
+            elif day_word == "后天":
+                target += timedelta(days=2)
+            elif target <= base:
+                target += timedelta(days=1)
+            delta = int((target - base).total_seconds())
+            if delta > 0:
+                return delta
+        except Exception:
             pass
     return None
 
@@ -1016,6 +1122,7 @@ class OpenAIWebImageClient:
         thinking_effort: str = "",
         session: Any = None,
         poll_timeout_secs: float = 150.0,
+        recovery_deadline: float | None = None,
         initial_wait_secs: float = 8.0,
         poll_interval_secs: float = 6.0,
         settle_secs: float = 1.5,
@@ -1035,6 +1142,7 @@ class OpenAIWebImageClient:
         self.pow_script_sources: list[str] = list(getattr(session, "_gptfree_pow_scripts", None) or [])
         self.pow_data_build = str(getattr(session, "_gptfree_pow_build", "") or "")
         self.poll_timeout_secs = max(0.05, float(poll_timeout_secs))
+        self.recovery_deadline = recovery_deadline
         self.initial_wait_secs = max(0.0, float(initial_wait_secs))
         self.poll_interval_secs = max(0.05, float(poll_interval_secs))
         self.settle_secs = max(0.0, float(settle_secs))
@@ -1052,7 +1160,7 @@ class OpenAIWebImageClient:
                     error_code="dependencies_missing",
                 )
             self.proxy_url = resolve_proxy(proxy)
-            session_kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": _resolve_tls_verify()}
+            session_kwargs: Dict[str, Any] = {"impersonate": BROWSER_IMPERSONATE, "verify": _resolve_tls_verify()}
             if self.proxy_url:
                 session_kwargs["proxy"] = self.proxy_url
             self.session = requests.Session(**session_kwargs)
@@ -1067,8 +1175,8 @@ class OpenAIWebImageClient:
             "Pragma": "no-cache",
             "Priority": "u=1, i",
             "Sec-Ch-Ua": DEFAULT_SEC_CH_UA,
-            "Sec-Ch-Ua-Mobile": "?0",
-            "Sec-Ch-Ua-Platform": '"Windows"',
+            "Sec-Ch-Ua-Mobile": DEFAULT_SEC_CH_UA_MOBILE,
+            "Sec-Ch-Ua-Platform": DEFAULT_SEC_CH_UA_PLATFORM,
             "Sec-Fetch-Dest": "empty",
             "Sec-Fetch-Mode": "cors",
             "Sec-Fetch-Site": "same-origin",
@@ -1111,8 +1219,8 @@ class OpenAIWebImageClient:
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
             "Sec-Ch-Ua": DEFAULT_SEC_CH_UA,
-            "Sec-Ch-Ua-Mobile": "?0",
-            "Sec-Ch-Ua-Platform": '"Windows"',
+            "Sec-Ch-Ua-Mobile": DEFAULT_SEC_CH_UA_MOBILE,
+            "Sec-Ch-Ua-Platform": DEFAULT_SEC_CH_UA_PLATFORM,
             "Sec-Fetch-Dest": "document",
             "Sec-Fetch-Mode": "navigate",
             "Sec-Fetch-Site": "none",
@@ -1421,7 +1529,9 @@ class OpenAIWebImageClient:
             "fork_from_shared_post": False,
             "parent_message_id": str(uuid.uuid4()),
             "model": self.upstream_model,
-            "client_prepare_state": "success",
+            # Real ChatGPT web capture: /f/conversation/prepare sends "sent",
+            # while the real /f/conversation submission sends "success".
+            "client_prepare_state": "sent",
             "timezone_offset_min": -480,
             "timezone": "Asia/Shanghai",
             "conversation_mode": {"kind": "primary_assistant"},
@@ -1501,7 +1611,7 @@ class OpenAIWebImageClient:
             ],
             "parent_message_id": str(uuid.uuid4()),
             "model": self.upstream_model,
-            "client_prepare_state": "sent",
+            "client_prepare_state": "success",
             "timezone_offset_min": -480,
             "timezone": "Asia/Shanghai",
             "conversation_mode": {"kind": "primary_assistant"},
@@ -1531,10 +1641,30 @@ class OpenAIWebImageClient:
             headers=self._image_headers(path, requirements, conduit_token, "text/event-stream"),
             json=payload,
             timeout=300,
+            allow_redirects=False,
             stream=True,
         )
         self._ensure_ok(response, path)
         return response
+
+    def _submit_image(self, prompt: str, references: list[Dict[str, Any]]) -> Any:
+        for attempt in range(2):
+            try:
+                self._bootstrap()
+                requirements = self._get_chat_requirements()
+                conduit_token = self._prepare_image_conversation(prompt, requirements)
+            except Exception as exc:
+                if attempt or not _is_curl_error(exc, _TLS_CONNECT_ERROR, _RECEIVE_ERROR):
+                    raise
+                continue
+            try:
+                return self._start_image_generation(prompt, requirements, conduit_token, references)
+            except Exception as exc:
+                # Only retry TLS handshake failures on /f/conversation; a receive
+                # error may mean upstream already accepted the image job.
+                if attempt or not _is_curl_error(exc, _TLS_CONNECT_ERROR):
+                    raise
+        raise AssertionError("unreachable image submission state")
 
     def _consume_image_sse(self, response: Any, hard_cap_secs: float) -> ConversationState:
         state = ConversationState()
@@ -1560,12 +1690,15 @@ class OpenAIWebImageClient:
                 state.text = _sanitize_output_text(next_raw)
                 if time.monotonic() >= deadline:
                     raise ImageStreamHardTimeoutError(timeout_msg, state.conversation_id)
-        except ImageStreamHardTimeoutError:
-            raise
         except Exception as exc:
-            if time.monotonic() >= deadline:
-                raise ImageStreamHardTimeoutError(timeout_msg, state.conversation_id) from exc
-            raise
+            timed_out = isinstance(exc, ImageStreamHardTimeoutError) or time.monotonic() >= deadline
+            if not timed_out and not _is_curl_error(exc, _RECEIVE_ERROR):
+                raise
+            if not (state.conversation_id or state.file_ids or state.sediment_ids or state.blocked):
+                if timed_out:
+                    raise ImageStreamHardTimeoutError(timeout_msg) from exc
+                raise
+            state.interrupted = True
         finally:
             if callable(close_fn):
                 try:
@@ -1574,12 +1707,12 @@ class OpenAIWebImageClient:
                     pass
         return state
 
-    def _get_conversation(self, conversation_id: str) -> Dict[str, Any]:
+    def _get_conversation(self, conversation_id: str, timeout_secs: float = 60.0) -> Dict[str, Any]:
         path = f"/backend-api/conversation/{conversation_id}"
         response = self.session.get(
             self.base_url + path,
             headers=self._headers(path, {"Accept": "application/json"}),
-            timeout=60,
+            timeout=max(1.0, min(60.0, float(timeout_secs))),
         )
         self._ensure_ok(response, path)
         return response.json()
@@ -1674,13 +1807,13 @@ class OpenAIWebImageClient:
                 error_msg = "".join(p for p in parts if isinstance(p, str))
         return is_error, error_msg
 
-    def _get_detailed_task_error(self, conversation_id: str, wait_secs: float = 0.0) -> str:
+    def _get_detailed_task_error(self, conversation_id: str, wait_secs: float = 0.0, timeout_secs: float = 5.0) -> str:
         if not conversation_id:
             return ""
         try:
             if wait_secs > 0:
                 time.sleep(wait_secs)
-            for task in self._query_backend_tasks(conversation_id=conversation_id, timeout_secs=5.0):
+            for task in self._query_backend_tasks(conversation_id=conversation_id, timeout_secs=max(0.5, float(timeout_secs))):
                 is_error, error_msg = self.check_task_error(task)
                 if is_error and error_msg:
                     return error_msg
@@ -1774,9 +1907,14 @@ class OpenAIWebImageClient:
         last_task_error = ""
         while _remaining() > 0:
             attempt += 1
-            last_task_error = self._get_detailed_task_error(conversation_id, wait_secs=0.0)
+            last_task_error = self._get_detailed_task_error(
+                conversation_id, wait_secs=0.0, timeout_secs=min(5.0, max(0.5, _remaining()))
+            )
+            rem = _remaining()
+            if rem <= 0:
+                break
             try:
-                conversation = self._get_conversation(conversation_id)
+                conversation = self._get_conversation(conversation_id, timeout_secs=min(60.0, max(1.0, rem)))
             except UpstreamHTTPError as exc:
                 if exc.status_code in (429, 500, 502, 503, 504):
                     base = exc.retry_after if exc.retry_after is not None else min(2 ** min(attempt, 4), 16)
@@ -1903,7 +2041,7 @@ class OpenAIWebImageClient:
                 dl_headers["Referer"] = self.base_url + "/"
 
             if self._owns_session and requests is not None:
-                dl_kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": _resolve_tls_verify()}
+                dl_kwargs: Dict[str, Any] = {"impersonate": BROWSER_IMPERSONATE, "verify": _resolve_tls_verify()}
                 if getattr(self, "proxy_url", ""):
                     dl_kwargs["proxy"] = self.proxy_url
                 dl_session = requests.Session(**dl_kwargs)
@@ -2013,10 +2151,7 @@ class OpenAIWebImageClient:
                 frame_duration_ms=frame_duration_ms,
             )
             started_at = time.time()
-            self._bootstrap()
-            requirements = self._get_chat_requirements()
-            conduit_token = self._prepare_image_conversation(final_prompt, requirements)
-            sse_resp = self._start_image_generation(final_prompt, requirements, conduit_token, references)
+            sse_resp = self._submit_image(final_prompt, references)
             state = self._consume_image_sse(sse_resp, self.poll_timeout_secs)
 
             conversation_id = state.conversation_id
@@ -2030,14 +2165,15 @@ class OpenAIWebImageClient:
             if message and not file_ids and not sediment_ids and _is_quota_exhausted(message):
                 raise ImageQuotaExhaustedError(message, conversation_id)
 
-            if message and not file_ids and not sediment_ids and state.blocked:
+            if not file_ids and not sediment_ids and state.blocked:
                 detailed = self._get_detailed_task_error(conversation_id, wait_secs=min(1.0, self.settle_secs))
                 if detailed and _is_quota_exhausted(detailed):
                     raise ImageQuotaExhaustedError(detailed, conversation_id)
                 raise ImageContentPolicyError(detailed or message, conversation_id)
 
             is_text_reply = bool(message and _is_model_text_reply_instead_of_image(message))
-            should_poll = bool(references) or state.turn_use_case == "image gen" or is_text_reply
+            image_started = state.tool_invoked is True or state.turn_use_case == "image gen"
+            should_poll = bool(references) or image_started or state.interrupted or is_text_reply
 
             if message and not file_ids and not sediment_ids and not should_poll:
                 if _is_content_policy_error(message):
@@ -2049,7 +2185,7 @@ class OpenAIWebImageClient:
                     conversation_id=conversation_id,
                 )
 
-            if should_poll and not conversation_id:
+            if should_poll and not conversation_id and not state.interrupted:
                 conversation_id = self.find_conversation_by_prompt(final_prompt, started_at, timeout_secs=5.0)
 
             if not file_ids and not sediment_ids and conversation_id and not should_poll:
@@ -2067,14 +2203,19 @@ class OpenAIWebImageClient:
                     )
 
             if conversation_id and ((not file_ids and not sediment_ids) or self.settle_secs > 0):
-                polled_files, polled_sediments = self._poll_image_results(
-                    conversation_id,
-                    file_ids,
-                    sediment_ids,
-                    timeout_secs=self.poll_timeout_secs,
-                )
-                _add_unique(file_ids, polled_files)
-                _add_unique(sediment_ids, polled_sediments)
+                poll_window = self.poll_timeout_secs
+                if self.recovery_deadline is not None:
+                    available = max(0.0, self.recovery_deadline - time.monotonic() - _IMAGE_RESULT_RESERVE_SECS)
+                    poll_window = available if (image_started or state.interrupted) else min(poll_window, available)
+                if poll_window > 0 or not (file_ids or sediment_ids):
+                    polled_files, polled_sediments = self._poll_image_results(
+                        conversation_id,
+                        file_ids,
+                        sediment_ids,
+                        timeout_secs=max(0.05, poll_window),
+                    )
+                    _add_unique(file_ids, polled_files)
+                    _add_unique(sediment_ids, polled_sediments)
 
             if not file_ids and not sediment_ids:
                 raise ImageWorkerError(
@@ -2221,6 +2362,10 @@ def handle_payload(data: Any, *, session: Any = None) -> Dict[str, Any]:
         if masks and not images:
             raise ImageWorkerError("Mask requires at least one input image", http_status=400, error_code="invalid_request")
         poll_timeout = max(0.05, min(300.0, float(data.get("poll_timeout_secs") or 150.0)))
+        recovery_deadline = None
+        budget = data.get("execution_budget_secs")
+        if isinstance(budget, (int, float)) and not isinstance(budget, bool) and 0 < budget <= 300 and data.get("poll_timeout_secs") is None:
+            recovery_deadline = time.monotonic() + float(budget)
         initial_wait = max(0.0, min(60.0, float(data.get("initial_wait_secs") if data.get("initial_wait_secs") is not None else 8.0)))
         poll_interval = max(0.05, min(30.0, float(data.get("poll_interval_secs") if data.get("poll_interval_secs") is not None else 6.0)))
         settle_secs = max(0.0, min(10.0, float(data.get("settle_secs") if data.get("settle_secs") is not None else 1.5)))
@@ -2233,6 +2378,7 @@ def handle_payload(data: Any, *, session: Any = None) -> Dict[str, Any]:
             thinking_effort=str(data.get("thinking_effort") or "").strip(),
             session=session,
             poll_timeout_secs=poll_timeout,
+            recovery_deadline=recovery_deadline,
             initial_wait_secs=initial_wait,
             poll_interval_secs=poll_interval,
             settle_secs=settle_secs,
@@ -2351,7 +2497,7 @@ class WorkerSessionPool:
             else:
                 if requests is None:
                     return None
-                kwargs: Dict[str, Any] = {"impersonate": "chrome110", "verify": _resolve_tls_verify()}
+                kwargs: Dict[str, Any] = {"impersonate": BROWSER_IMPERSONATE, "verify": _resolve_tls_verify()}
                 if resolved_proxy:
                     kwargs["proxy"] = resolved_proxy
                 sess = requests.Session(**kwargs)

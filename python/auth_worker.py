@@ -45,6 +45,75 @@ try:
 except ImportError:
     build_sentinel_token = None
 
+from utils.browser_profile import AUTH_CHAIN
+
+# Machine error codes from auth.openai.com that prove the account itself is
+# permanently deactivated/banned/missing. Credential mistakes, captcha walls,
+# and 5xx/network errors are deliberately excluded.
+TERMINAL_ERROR_CODES = frozenset({
+    "account_deactivated",
+    "user_deactivated",
+    "account_not_found",
+    "user_not_found",
+    "account_disabled",
+    "user_disabled",
+    "account_banned",
+    "user_banned",
+    "account_suspended",
+    "user_suspended",
+})
+
+_MACHINE_CODE_RE = re.compile(r"[a-z][a-z0-9_]{2,63}")
+
+
+def extract_upstream_error_code(detail) -> str:
+    """Extract a snake_case machine error code from an OpenAI auth error body."""
+    candidates = []
+    if isinstance(detail, dict):
+        err = detail.get("error")
+        if isinstance(err, dict):
+            candidates.append(err.get("code"))
+            candidates.append(err.get("error"))
+        elif isinstance(err, str):
+            candidates.append(err)
+        for key in ("code", "error_code"):
+            if key in detail:
+                candidates.append(detail.get(key))
+        inner = detail.get("detail")
+        if isinstance(inner, dict):
+            nested_err = inner.get("error")
+            if isinstance(nested_err, dict):
+                candidates.append(nested_err.get("code"))
+            elif isinstance(nested_err, str):
+                candidates.append(nested_err)
+    elif isinstance(detail, str):
+        stripped = detail.strip()
+        if stripped.startswith("{"):
+            try:
+                parsed = json.loads(stripped)
+            except Exception:
+                parsed = None
+            if isinstance(parsed, dict):
+                return extract_upstream_error_code(parsed)
+    for cand in candidates:
+        if isinstance(cand, str):
+            val = cand.strip().lower()
+            if _MACHINE_CODE_RE.fullmatch(val):
+                return val
+    return ""
+
+
+def mark_terminal(result: dict) -> dict:
+    """Annotate a failed auth dict with error_code / error_kind when terminal."""
+    if not isinstance(result, dict):
+        return result
+    code = extract_upstream_error_code(result.get("detail"))
+    if code:
+        result["error_code"] = code
+        if code in TERMINAL_ERROR_CODES:
+            result["error_kind"] = "terminal"
+    return result
+
 
 
 
@@ -60,17 +129,32 @@ def parse_jwt_payload(t: str) -> dict:
         return {}
 
 
-def get_totp(secret: str) -> str:
+def get_totp(secret: str, *, now_ts: float | None = None) -> str:
     """Calculate current 6-digit TOTP code from Base32 secret."""
     secret = re.sub(r"[\s=-]+", "", str(secret or "")).upper()
     secret += "=" * ((8 - len(secret) % 8) % 8)
     key = base64.b32decode(secret)
-    counter = int(time.time() // 30)
+    ts = time.time() if now_ts is None else float(now_ts)
+    counter = int(ts // 30)
     msg = struct.pack(">Q", counter)
     digest = hmac.new(key, msg, hashlib.sha1).digest()
     offset = digest[19] & 0x0F
     code = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
     return f"{code:06d}"
+
+
+def get_totp_safe(
+    secret: str,
+    min_remaining_secs: float = 2.5,
+    *,
+    now_fn=time.time,
+    sleep_fn=time.sleep,
+) -> str:
+    """Avoid submitting a TOTP code right at the 30s rollover boundary."""
+    rem = 30.0 - (float(now_fn()) % 30.0)
+    if 0.0 < rem < float(min_remaining_secs):
+        sleep_fn(rem + 0.15)
+    return get_totp(secret, now_ts=float(now_fn()))
 
 
 def _resolve_tls_verify() -> bool | str:
@@ -141,26 +225,90 @@ def resolve_proxy(custom_proxy: str = "") -> str:
 
 
 def login_with_password_and_totp(email: str, password: str, totp_secret: str = "", proxy: str = "") -> dict:
-    """
-    Log in to OpenAI Platform OAuth via email, password, and optional TOTP 2FA.
-    Returns token dict on success or error dict on failure.
-    """
+    """Log in to OpenAI Platform OAuth, walking AUTH_CHAIN on authorize 403."""
     if not requests or not generate_pkce or not build_sentinel_token:
         return {"ok": False, "error": "dependencies_missing", "detail": "curl_cffi or utils modules not found"}
 
+    result: dict = {"ok": False, "error": "no_login_identity"}
+    tried: list[str] = []
+    for ident in AUTH_CHAIN:
+        tried.append(ident["impersonate"])
+        result = _login_once(email, password, totp_secret, proxy, identity=ident)
+        if result.get("error") != "authorize_failed_403":
+            break
+    if isinstance(result, dict):
+        if tried:
+            result.setdefault("impersonate", tried[-1])
+        if not result.get("ok") and len(tried) > 1:
+            result["tried_profiles"] = tried
+    return result
+
+
+def _login_once(
+    email: str,
+    password: str,
+    totp_secret: str = "",
+    proxy: str = "",
+    *,
+    identity: dict[str, str] | None = None,
+) -> dict:
+    """Single attempt to log in to OpenAI Platform OAuth with one browser identity."""
+    ident = identity or AUTH_CHAIN[0]
     auth_base = "https://auth.openai.com"
     platform_oauth_audience = "https://api.openai.com/v1"
     platform_auth0_client = "eyJuYW1lIjoiYXV0aDAtc3BhLWpzIiwidmVyc2lvbiI6IjEuMjEuMCJ9"
     platform_oauth_client_id = "app_2SKx67EdpoN0G6j64rFvigXD"
     platform_oauth_redirect_uri = "https://platform.openai.com/auth/callback"
-    user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
+    user_agent = ident["user_agent"]
+    sec_ch_ua = ident["sec_ch_ua"]
+    sec_ch_ua_mobile = ident.get("sec_ch_ua_mobile", "?0")
+    sec_ch_ua_platform = ident["platform"]
 
-    session_kwargs = {"impersonate": "chrome110", "verify": _resolve_tls_verify()}
+    session_kwargs = {"impersonate": ident["impersonate"], "verify": _resolve_tls_verify()}
     proxy_url = resolve_proxy(proxy)
     if proxy_url:
         session_kwargs["proxy"] = proxy_url
 
     session = requests.Session(**session_kwargs)
+    try:
+        return _login_with_session(
+            session,
+            email=email,
+            password=password,
+            totp_secret=totp_secret,
+            auth_base=auth_base,
+            platform_oauth_audience=platform_oauth_audience,
+            platform_auth0_client=platform_auth0_client,
+            platform_oauth_client_id=platform_oauth_client_id,
+            platform_oauth_redirect_uri=platform_oauth_redirect_uri,
+            user_agent=user_agent,
+            sec_ch_ua=sec_ch_ua,
+            sec_ch_ua_mobile=sec_ch_ua_mobile,
+            sec_ch_ua_platform=sec_ch_ua_platform,
+        )
+    finally:
+        try:
+            session.close()
+        except Exception:
+            pass
+
+
+def _login_with_session(
+    session,
+    *,
+    email: str,
+    password: str,
+    totp_secret: str,
+    auth_base: str,
+    platform_oauth_audience: str,
+    platform_auth0_client: str,
+    platform_oauth_client_id: str,
+    platform_oauth_redirect_uri: str,
+    user_agent: str,
+    sec_ch_ua: str,
+    sec_ch_ua_mobile: str,
+    sec_ch_ua_platform: str,
+) -> dict:
     device_id = str(uuid.uuid4())
     code_verifier, code_challenge = generate_pkce()
 
@@ -193,7 +341,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
         return {"ok": False, "error": f"authorize_network_error: {str(e)}"}
 
     if resp.status_code not in (200, 302):
-        return {"ok": False, "error": f"authorize_failed_{resp.status_code}"}
+        return mark_terminal({"ok": False, "error": f"authorize_failed_{resp.status_code}", "detail": getattr(resp, "text", "")})
 
     # 2. Password verify
     login_headers = {
@@ -203,9 +351,9 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
         "origin": auth_base,
         "priority": "u=1, i",
         "user-agent": user_agent,
-        "sec-ch-ua": '"Chromium";v="145", "Google Chrome";v="145", "Not/A)Brand";v="99"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
+        "sec-ch-ua": sec_ch_ua,
+        "sec-ch-ua-mobile": sec_ch_ua_mobile,
+        "sec-ch-ua-platform": sec_ch_ua_platform,
         "sec-fetch-dest": "empty",
         "sec-fetch-mode": "cors",
         "sec-fetch-site": "same-origin",
@@ -214,7 +362,9 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
     }
 
     try:
-        sentinel_val, oai_sc_val = build_sentinel_token(session, device_id, "password_verify")
+        sentinel_val, oai_sc_val = build_sentinel_token(
+            session, device_id, "password_verify", user_agent=user_agent, sec_ch_ua=sec_ch_ua
+        )
         login_headers["openai-sentinel-token"] = sentinel_val
         if oai_sc_val:
             session.cookies.set("oai-sc", oai_sc_val, domain=".openai.com")
@@ -232,7 +382,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
         return {"ok": False, "error": f"password_verify_network_error: {str(e)}"}
 
     if login_resp.status_code != 200:
-        return {"ok": False, "error": f"password_verify_failed_{login_resp.status_code}", "detail": login_resp.text}
+        return mark_terminal({"ok": False, "error": f"password_verify_failed_{login_resp.status_code}", "detail": login_resp.text})
 
     login_data = login_resp.json() if login_resp.text else {}
     continue_url = str(login_data.get("continue_url") or "").strip()
@@ -260,7 +410,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
                 return {"ok": False, "error": "mfa_challenge_requires_totp_secret", "detail": login_data}
 
             try:
-                totp_code = get_totp(totp_secret)
+                totp_code = get_totp_safe(totp_secret)
             except binascii.Error:
                 return {"ok": False, "error": "invalid_totp_secret_base32", "detail": "TOTP secret is not valid Base32"}
             except Exception as e:
@@ -268,7 +418,9 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
 
             mfa_headers = dict(login_headers)
             try:
-                mfa_sentinel, mfa_sc = build_sentinel_token(session, device_id, "verify_mfa")
+                mfa_sentinel, mfa_sc = build_sentinel_token(
+                    session, device_id, "verify_mfa", user_agent=user_agent, sec_ch_ua=sec_ch_ua
+                )
                 mfa_headers["openai-sentinel-token"] = mfa_sentinel
                 if mfa_sc:
                     session.cookies.set("oai-sc", mfa_sc, domain=".openai.com")
@@ -292,7 +444,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
                 return {"ok": False, "error": f"mfa_verify_network_error: {str(e)}"}
 
             if mfa_resp.status_code != 200:
-                return {"ok": False, "error": f"mfa_verify_failed_{mfa_resp.status_code}", "detail": mfa_resp.text}
+                return mark_terminal({"ok": False, "error": f"mfa_verify_failed_{mfa_resp.status_code}", "detail": mfa_resp.text})
 
             mfa_data = mfa_resp.json() if mfa_resp.text else {}
             mfa_continue_url = str(mfa_data.get("continue_url") or "").strip()
@@ -301,7 +453,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
                 auth_code = str((parsed_params.get("code") or [""])[0]).strip()
 
     if not auth_code:
-        return {"ok": False, "error": "no_auth_code_obtained", "detail": login_data}
+        return mark_terminal({"ok": False, "error": "no_auth_code_obtained", "detail": login_data})
 
     # 4. Exchange Token
     platform_base = "https://platform.openai.com"
@@ -315,9 +467,9 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
         "pragma": "no-cache",
         "priority": "u=1, i",
         "referer": f"{platform_base}/",
-        "sec-ch-ua": '"Chromium";v="145", "Google Chrome";v="145", "Not/A)Brand";v="99"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
+        "sec-ch-ua": sec_ch_ua,
+        "sec-ch-ua-mobile": sec_ch_ua_mobile,
+        "sec-ch-ua-platform": sec_ch_ua_platform,
         "sec-fetch-dest": "empty",
         "sec-fetch-mode": "cors",
         "sec-fetch-site": "same-site",
@@ -342,7 +494,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
         return {"ok": False, "error": f"token_exchange_network_error: {str(e)}"}
 
     if token_resp.status_code != 200:
-        return {"ok": False, "error": f"token_exchange_failed_{token_resp.status_code}", "detail": token_resp.text}
+        return mark_terminal({"ok": False, "error": f"token_exchange_failed_{token_resp.status_code}", "detail": token_resp.text})
 
     token_data = token_resp.json() if token_resp.text else {}
     access_token = str(token_data.get("access_token") or "").strip()
@@ -380,7 +532,13 @@ def main() -> None:
         # Output is consumed privately by the Magpie plugin host; never dump
         # upstream HTML or diagnostic detail that may contain session data.
         if not value.get("ok"):
-            print(json.dumps({"ok": False, "error": str(value.get("error") or "auth_failed")[:120]}))
+            out = {"ok": False, "error": str(value.get("error") or "auth_failed")[:120]}
+            code = str(value.get("error_code") or "").strip()
+            if code and _MACHINE_CODE_RE.fullmatch(code):
+                out["error_code"] = code
+            if value.get("error_kind") == "terminal":
+                out["error_kind"] = "terminal"
+            print(json.dumps(out))
             return
         print(json.dumps({
             "ok": True, "access_token": value.get("access_token") or "",

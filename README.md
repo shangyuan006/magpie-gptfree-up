@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.8.3-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.8.4-a36207)](./package.json)
 
 ---
 
@@ -226,6 +226,20 @@ https://github.com/shangyuan006/magpie-gptfree-up
    - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
 
 ## 更新日志
+
+### v0.8.4（双指纹链、终态死号隔离、生图并发与中断恢复及零成本模型目录）
+
+- **Cloudflare 双指纹链统一与登录降级（`python/utils/browser_profile.py`、`python/auth_worker.py`、`python/utils/sentinel.py`、`python/image_worker.py`）**：
+  - 动态探测当前 venv 的 `curl_cffi` 能力，将 `impersonate`、`User-Agent`、`Sec-Ch-Ua`、`Sec-Ch-Ua-Platform` 对齐为同一浏览器版本，消除 UA 与 TLS 指纹冲突；
+  - 拆分业务链（`chatgpt.com`：`chrome154 -> 152 -> 99 -> 110`）与登录链（`auth.openai.com`：`chrome110 -> 99 -> 151`），登录遇到 `authorize_failed_403` 自动降级切换。
+- **TOTP 防跨窗与账号终态死号全链路隔离（`python/auth_worker.py`、`lib/dsh-http-auth.mjs`、`lib/web-oauth.mjs`、`lib/pool-vault.mjs`、`lib/codex-pool.mjs`、`lib/auto-refresh.mjs`、`lib/pool-stats.mjs`、`lib/gui-service.mjs`）**：
+  - `get_totp_safe` 在距 30 秒换窗不足 2.5 秒时自动等过窗再生成验证码，减少代理延迟导致的 2FA 偶发失败；
+  - 严格提取 OpenAI 机器错误码识别 `account_deactivated`/`user_banned`/`account_suspended` 等终态死号，自动停止后台续期与调度、标为 `unavailable` 并支持在「清理失效账号」中一键清除，重导有效令牌时自动恢复。
+- **生图协议修正、中断恢复、并发上限与三态额度自愈（`python/image_worker.py`、`lib/chatgpt-web-image.mjs`、`lib/pool-settings.mjs`、`lib/pool-stats.mjs`、`lib/codex-pool.mjs`）**：
+  - 修正 `/f/conversation/prepare`（`"sent"`）与 `/f/conversation`（`"success"`）的 `client_prepare_state` 状态；新增准备/提交阶段安全重试与 SSE 中断后基于 `conversation_id` + `execution_budget_secs` 的会话轮询恢复；
+  - 扩展中英文复合限额文案与复合时分 / 具体时钟重置时间解析；新增每账号生图并发上限 `rotation.accountConcurrency`（默认 1，范围 1~4），本地 worker 异常归为 HTTP 500 `internal_error` 不扣健康账号分；
+  - 落地 `known / uncertain / confirmed` 三态额度自愈，全池上游确认限流时快速返回 HTTP 429（`pool_quota_exhausted` + `Retry-After`）避免 150s 干等。
+- **模型目录显式免费零成本标记（`lib/chatgpt-web-image.mjs`、`lib/chatgpt-web-text.mjs`、`lib/codex-pool.mjs`）**：全部图像、Web 文本与 Codex 目录统一补齐 `free: true` 与全零 `cost`。
 
 ### v0.8.3（多代理与 Mihomo 托管专项审查修复：防续期漏 IP、Mihomo 内核时序与镜像下载兜底）
 

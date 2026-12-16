@@ -84,13 +84,22 @@ class SentinelTokenGenerator:
         return "gAAAAAB" + self.ERROR_PREFIX + self._b64(str(None))
 
 
-# ── 默认 User-Agent 和 sec-ch-ua ──────────────────────────────
-DEFAULT_SENTINEL_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/145.0.0.0 Safari/537.36"
-)
-DEFAULT_SENTINEL_SEC_CH_UA = '"Chromium";v="145", "Google Chrome";v="145", "Not/A)Brand";v="99"'
+# ── 默认 User-Agent 和 sec-ch-ua（与登录指纹链对齐） ─────────────
+try:
+    from utils.browser_profile import AUTH_CHAIN as _AUTH_CHAIN
+    _DEFAULT_AUTH_IDENTITY = _AUTH_CHAIN[0]
+except Exception:
+    _DEFAULT_AUTH_IDENTITY = {
+        "user_agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/110.0.0.0 Safari/537.36"
+        ),
+        "sec_ch_ua": '"Chromium";v="110", "Google Chrome";v="110", "Not/A)Brand";v="99"',
+    }
+
+DEFAULT_SENTINEL_USER_AGENT = _DEFAULT_AUTH_IDENTITY["user_agent"]
+DEFAULT_SENTINEL_SEC_CH_UA = _DEFAULT_AUTH_IDENTITY["sec_ch_ua"]
 
 
 def build_sentinel_token(
