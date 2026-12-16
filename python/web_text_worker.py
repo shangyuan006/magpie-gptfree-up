@@ -874,7 +874,7 @@ class OpenAIWebTextClient(OpenAIWebImageClient):
                 "fork_from_shared_post": False,
                 "parent_message_id": "client-created-root",
                 "model": upstream_model,
-                "client_prepare_state": "success",
+                "client_prepare_state": "sent",
                 "timezone_offset_min": int(timezone_offset_min),
                 "timezone": timezone_name,
                 "conversation_mode": {"kind": "primary_assistant"},
@@ -952,7 +952,7 @@ class OpenAIWebTextClient(OpenAIWebImageClient):
                 "messages": web_messages,
                 "parent_message_id": "client-created-root",
                 "model": upstream_model,
-                "client_prepare_state": "sent",
+                "client_prepare_state": "success",
                 "timezone_offset_min": int(timezone_offset_min),
                 "timezone": timezone_name,
                 "history_and_training_disabled": True,
@@ -987,6 +987,7 @@ class OpenAIWebTextClient(OpenAIWebImageClient):
                 ),
                 json=body,
                 timeout=stream_timeout,
+                allow_redirects=False,
                 stream=True,
             )
             if (

@@ -22,12 +22,13 @@ _MAC_UA = (
 )
 
 # chatgpt.com (image/text web pipeline), preferred order first.
-# Falls back to chrome110 for older curl_cffi venvs that lack chrome15x.
+# Prefers chrome154/152 on curl_cffi>=0.17, falling back to chrome110 before chrome99
+# on older curl_cffi 0.11~0.16 venvs.
 _WEB_PROFILES = (
     ("154", '"Windows"', _WIN_UA),
     ("152", '"Windows"', _WIN_UA),
-    ("99", '"Windows"', _WIN_UA),
     ("110", '"Windows"', _WIN_UA),
+    ("99", '"Windows"', _WIN_UA),
 )
 
 # auth.openai.com (password/TOTP OAuth login), walked on authorize 403.
@@ -37,14 +38,28 @@ _AUTH_PROFILES = (
     ("151", '"Windows"', _WIN_UA),
 )
 
+# Exact GREASE sec-ch-ua strings matching libcurl-impersonate built-in defaults
+# so explicit headers never disagree with the TLS/HTTP2 profile's own brand string.
+_GREASE_SEC_CH_UA: dict[str, str] = {
+    "154": '"Chromium";v="154", "Google Chrome";v="154", "Not A(Brand";v="99"',
+    "152": '"Chromium";v="152", "Google Chrome";v="152", "Not?A_Brand";v="24"',
+    "151": '"Chromium";v="151", "Google Chrome";v="151", "Not?A_Brand";v="24"',
+    "110": '"Chromium";v="110", "Not A(Brand";v="24", "Google Chrome";v="110"',
+    "99": '" Not A;Brand";v="99", "Chromium";v="99", "Google Chrome";v="99"',
+}
+
 
 def build_identity(version: str, platform: str, template: str = _WIN_UA) -> dict[str, str]:
     ver = str(version).strip()
+    sec_ch_ua = _GREASE_SEC_CH_UA.get(
+        ver,
+        f'"Chromium";v="{ver}", "Google Chrome";v="{ver}", "Not A(Brand";v="99"',
+    )
     return {
         "impersonate": f"chrome{ver}",
         "version": ver,
         "user_agent": template.format(v=ver),
-        "sec_ch_ua": f'"Chromium";v="{ver}", "Google Chrome";v="{ver}", "Not/A)Brand";v="99"',
+        "sec_ch_ua": sec_ch_ua,
         "sec_ch_ua_mobile": "?0",
         "platform": platform,
     }

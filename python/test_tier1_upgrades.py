@@ -20,10 +20,17 @@ class Tier1UpgradePythonTests(unittest.TestCase):
         self.assertIn("Chrome/154.0.0.0", modern["user_agent"])
         self.assertIn('v="154"', modern["sec_ch_ua"])
 
-        legacy = browser_profile.resolve_web_identity({"chrome110"})
+        legacy = browser_profile.resolve_web_identity({"chrome110", "chrome99"})
         self.assertEqual(legacy["impersonate"], "chrome110")
         self.assertIn("Chrome/110.0.0.0", legacy["user_agent"])
-        self.assertIn('v="110"', legacy["sec_ch_ua"])
+        self.assertEqual(
+            legacy["sec_ch_ua"],
+            '"Chromium";v="110", "Not A(Brand";v="24", "Google Chrome";v="110"',
+        )
+        self.assertEqual(
+            modern["sec_ch_ua"],
+            '"Chromium";v="154", "Google Chrome";v="154", "Not A(Brand";v="99"',
+        )
 
         chain = browser_profile.resolve_auth_chain({"chrome110", "chrome99", "chrome151", "chrome154"})
         self.assertEqual([c["impersonate"] for c in chain], ["chrome110", "chrome99", "chrome151"])
@@ -264,6 +271,99 @@ class Tier1UpgradePythonTests(unittest.TestCase):
             image_worker._parse_reset_after_seconds("明天 08:30 后可用", now_dt=fixed_now),
             22 * 3600 + 30 * 60,
         )
+        self.assertEqual(
+            image_worker._parse_reset_after_seconds("上限将在 1天2小时30分钟 后重置"),
+            86400 + 2 * 3600 + 30 * 60,
+        )
+        self.assertEqual(
+            image_worker._parse_reset_after_seconds("今天下午 3:45 后可用", now_dt=fixed_now),
+            5 * 3600 + 45 * 60,
+        )
+        self.assertEqual(
+            image_worker._parse_reset_after_seconds("After 2 minutes please wait, resets in 20 hours"),
+            20 * 3600,
+        )
+        self.assertEqual(
+            image_worker._parse_reset_after_seconds("Resets in 45 seconds"),
+            45,
+        )
+
+    def test_auth_worker_detects_nested_detail_code_and_deactivated_message(self):
+        nested = auth_worker.mark_terminal(
+            {"ok": False, "error": "password_verify_failed_401", "detail": '{"detail":{"code":"account_deactivated"}}'},
+            http_status=401,
+        )
+        self.assertEqual(nested.get("error_code"), "account_deactivated")
+        self.assertEqual(nested.get("error_kind"), "terminal")
+
+        msg_only = auth_worker.mark_terminal(
+            {"ok": False, "error": "password_verify_failed_403", "detail": "This user has been deleted or deactivated."},
+            http_status=403,
+        )
+        self.assertEqual(msg_only.get("error_code"), "account_deactivated")
+        self.assertEqual(msg_only.get("error_kind"), "terminal")
+
+    def test_image_worker_fails_fast_on_tool_system_error_without_polling(self):
+        class ToolErrorSSEResp:
+            def iter_lines(self):
+                yield b'data: {"conversation_id":"conv-tool-err","type":"server_ste_metadata","metadata":{"tool_invoked":true,"turn_use_case":"image gen"}}'
+                yield b'data: {"message":{"author":{"role":"tool"},"content":{"content_type":"system_error","text":"Temporary image backend error"}}}'
+                yield b"data: [DONE]"
+
+            def close(self):
+                pass
+
+        client = image_worker.OpenAIWebImageClient(
+            "tok", session=object(), poll_timeout_secs=30.0, initial_wait_secs=0.0, settle_secs=0.0, cleanup_conversation=False
+        )
+        client._submit_image = lambda p, r: ToolErrorSSEResp()
+        poll_called = [0]
+        client._poll_image_results = lambda *a, **k: (poll_called.__setitem__(0, poll_called[0] + 1) or ([], []))
+        with self.assertRaises(image_worker.ImageWorkerError) as ctx:
+            client.generate_image(prompt="cat", model="gpt-image-2")
+        self.assertEqual(ctx.exception.error_code, "upstream_tool_error")
+        self.assertEqual(poll_called[0], 0)
+
+    def test_web_text_worker_client_prepare_state_matches_capture(self):
+        import web_text_worker
+
+        posted = []
+
+        class FakeResp:
+            def __init__(self, payload=None, lines=None):
+                self.status_code = 200
+                self._payload = payload or {}
+                self._lines = lines or []
+                self.text = ""
+                self.headers = {}
+
+            def json(self):
+                return self._payload
+
+            def iter_lines(self):
+                for line in self._lines:
+                    yield line
+
+            def close(self):
+                pass
+
+        class FakeSession:
+            def get(self, url, **kwargs):
+                return FakeResp({})
+
+            def post(self, url, **kwargs):
+                posted.append((url, kwargs.get("json"), kwargs.get("allow_redirects")))
+                if url.endswith("/prepare"):
+                    return FakeResp({"conduit_token": "ct-text"})
+                return FakeResp(lines=[b"data: [DONE]"])
+
+        client = web_text_worker.OpenAIWebTextClient("tok", session=FakeSession())
+        client._bootstrap = lambda: None
+        client._get_chat_requirements = lambda: image_worker.ChatRequirements(token="req-1")
+        client.stream_text(messages=[{"role": "user", "content": "hi"}], model="gpt-5-3-instant")
+        self.assertEqual(posted[0][1]["client_prepare_state"], "sent")
+        self.assertEqual(posted[1][1]["client_prepare_state"], "success")
+        self.assertIs(posted[1][2], False)
 
 
 if __name__ == "__main__":

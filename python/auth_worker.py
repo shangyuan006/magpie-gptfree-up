@@ -64,12 +64,39 @@ TERMINAL_ERROR_CODES = frozenset({
 })
 
 _MACHINE_CODE_RE = re.compile(r"[a-z][a-z0-9_]{2,63}")
+_DEACTIVATED_MSG_RE = re.compile(
+    r"(?:account|user)\s+(?:has\s+been\s+|is\s+)?(?:deleted\s+or\s+deactivated|deactivated|permanently\s+banned|suspended)",
+    re.IGNORECASE,
+)
 
 
-def extract_upstream_error_code(detail) -> str:
+def _extract_error_message_strings(detail) -> list[str]:
+    out: list[str] = []
+    if isinstance(detail, dict):
+        for key in ("message", "error_description"):
+            val = detail.get(key)
+            if isinstance(val, str):
+                out.append(val)
+        err = detail.get("error")
+        if isinstance(err, dict):
+            for key in ("message", "detail"):
+                val = err.get(key)
+                if isinstance(val, str):
+                    out.append(val)
+        inner = detail.get("detail")
+        if isinstance(inner, dict):
+            out.extend(_extract_error_message_strings(inner))
+        elif isinstance(inner, str):
+            out.append(inner)
+    return out
+
+
+def extract_upstream_error_code(detail, *, http_status: int = 0) -> str:
     """Extract a snake_case machine error code from an OpenAI auth error body."""
     candidates = []
+    parsed_obj = None
     if isinstance(detail, dict):
+        parsed_obj = detail
         err = detail.get("error")
         if isinstance(err, dict):
             candidates.append(err.get("code"))
@@ -84,8 +111,12 @@ def extract_upstream_error_code(detail) -> str:
             nested_err = inner.get("error")
             if isinstance(nested_err, dict):
                 candidates.append(nested_err.get("code"))
+                candidates.append(nested_err.get("error"))
             elif isinstance(nested_err, str):
                 candidates.append(nested_err)
+            for key in ("code", "error_code"):
+                if key in inner:
+                    candidates.append(inner.get(key))
     elif isinstance(detail, str):
         stripped = detail.strip()
         if stripped.startswith("{"):
@@ -94,20 +125,27 @@ def extract_upstream_error_code(detail) -> str:
             except Exception:
                 parsed = None
             if isinstance(parsed, dict):
-                return extract_upstream_error_code(parsed)
+                return extract_upstream_error_code(parsed, http_status=http_status)
+        elif http_status in (401, 403) and "<html" not in stripped.lower() and "<!doctype" not in stripped.lower():
+            if _DEACTIVATED_MSG_RE.search(stripped):
+                return "account_deactivated"
     for cand in candidates:
         if isinstance(cand, str):
             val = cand.strip().lower()
             if _MACHINE_CODE_RE.fullmatch(val):
                 return val
+    if parsed_obj is not None and http_status in (0, 400, 401, 403):
+        for msg in _extract_error_message_strings(parsed_obj):
+            if _DEACTIVATED_MSG_RE.search(msg):
+                return "account_deactivated"
     return ""
 
 
-def mark_terminal(result: dict) -> dict:
+def mark_terminal(result: dict, *, http_status: int = 0) -> dict:
     """Annotate a failed auth dict with error_code / error_kind when terminal."""
     if not isinstance(result, dict):
         return result
-    code = extract_upstream_error_code(result.get("detail"))
+    code = extract_upstream_error_code(result.get("detail"), http_status=http_status)
     if code:
         result["error_code"] = code
         if code in TERMINAL_ERROR_CODES:
@@ -341,7 +379,10 @@ def _login_with_session(
         return {"ok": False, "error": f"authorize_network_error: {str(e)}"}
 
     if resp.status_code not in (200, 302):
-        return mark_terminal({"ok": False, "error": f"authorize_failed_{resp.status_code}", "detail": getattr(resp, "text", "")})
+        return mark_terminal(
+            {"ok": False, "error": f"authorize_failed_{resp.status_code}", "detail": getattr(resp, "text", "")},
+            http_status=int(resp.status_code or 0),
+        )
 
     # 2. Password verify
     login_headers = {
@@ -382,7 +423,10 @@ def _login_with_session(
         return {"ok": False, "error": f"password_verify_network_error: {str(e)}"}
 
     if login_resp.status_code != 200:
-        return mark_terminal({"ok": False, "error": f"password_verify_failed_{login_resp.status_code}", "detail": login_resp.text})
+        return mark_terminal(
+            {"ok": False, "error": f"password_verify_failed_{login_resp.status_code}", "detail": login_resp.text},
+            http_status=int(login_resp.status_code or 0),
+        )
 
     login_data = login_resp.json() if login_resp.text else {}
     continue_url = str(login_data.get("continue_url") or "").strip()
@@ -444,7 +488,10 @@ def _login_with_session(
                 return {"ok": False, "error": f"mfa_verify_network_error: {str(e)}"}
 
             if mfa_resp.status_code != 200:
-                return mark_terminal({"ok": False, "error": f"mfa_verify_failed_{mfa_resp.status_code}", "detail": mfa_resp.text})
+                return mark_terminal(
+                    {"ok": False, "error": f"mfa_verify_failed_{mfa_resp.status_code}", "detail": mfa_resp.text},
+                    http_status=int(mfa_resp.status_code or 0),
+                )
 
             mfa_data = mfa_resp.json() if mfa_resp.text else {}
             mfa_continue_url = str(mfa_data.get("continue_url") or "").strip()
@@ -494,7 +541,10 @@ def _login_with_session(
         return {"ok": False, "error": f"token_exchange_network_error: {str(e)}"}
 
     if token_resp.status_code != 200:
-        return mark_terminal({"ok": False, "error": f"token_exchange_failed_{token_resp.status_code}", "detail": token_resp.text})
+        return mark_terminal(
+            {"ok": False, "error": f"token_exchange_failed_{token_resp.status_code}", "detail": token_resp.text},
+            http_status=int(token_resp.status_code or 0),
+        )
 
     token_data = token_resp.json() if token_resp.text else {}
     access_token = str(token_data.get("access_token") or "").strip()

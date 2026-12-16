@@ -6,7 +6,7 @@
 
 [![Magpie](https://img.shields.io/badge/Magpie-Plugin-3177d9)](https://github.com/yetone/magpie)
 [![license](https://img.shields.io/badge/license-MIT-16845c)](./package.json)
-[![version](https://img.shields.io/badge/version-0.8.4-a36207)](./package.json)
+[![version](https://img.shields.io/badge/version-0.8.5-a36207)](./package.json)
 
 ---
 
@@ -226,6 +226,21 @@ https://github.com/shangyuan006/magpie-gptfree-up
    - 点击「导出到 CPA」（6 秒内二次确认）后会原子写入 `exports/gptfree-cpa-*.zip` 并通过浏览器自动下载，同时自动清理 24 小时前且超出最近 5 份的旧导出包。
 
 ## 更新日志
+
+### v0.8.5（v0.8.4 双模型审查全量收口 + 反代入口、探活退避、403 指数冷却与异步刷新）
+
+- **修复 v0.8.4 审查发现的 7 项核心缺陷**：
+  - **生图预算与 Worker 超时对齐（`lib/chatgpt-web-image.mjs`、`python/image_worker.py`）**：将单次尝试 `execution_budget_secs` 上限收敛至 225s（多备选槽位首试 ≤115s 留出 failover 预算）并显式透传匹配 `timeout`（≤240s），Python 侧同步约束 SSE 硬上限与 curl 超时，避免恢复轮询中途被 Node 强杀；
+  - **终态死号全链路闭环与人工复活（`lib/pool-vault.mjs`、`lib/codex-pool.mjs`、`lib/pool-connection.mjs`、`lib/cpa-export.mjs`、`lib/quota-sweep.mjs`、`lib/importer.mjs`、`python/auth_worker.py`、`gui/app.js`）**：补读 `detail.code` 与 401/403 停用消息；GUI 刷新透传 `allowTerminal: true` 允许人工复核复活，验活/重导/探活成功自动清除死号标记；Magpie 槽位同步、CPA 导出与定时巡检统一过滤死号，前端展示明确的「已停用」徽章；
+  - **混合池快速 429、旧统计兼容与运行态全 429 归类（`lib/codex-pool.mjs`、`lib/chatgpt-web-image.mjs`、`lib/pool-stats.mjs`）**：混合池仅针对 Web 生图能力号判定全池限流快速返回 HTTP 429 + `Retry-After`；运行态当轮全员 429 正确返 429（不再吞成 503）；兼容 `<=v0.8.1` 无 `limitedUntil` 旧条目防永久 429；
+  - **双指纹链顺序与真实 GREASE 对齐（`python/utils/browser_profile.py`）**：旧 `curl_cffi` 0.11~0.16 优先回退 `chrome110`（而非 `chrome99`），按各版本逐字对齐 `libcurl-impersonate` 原生 GREASE `sec-ch-ua` 品牌串，消除同一 TLS 会话内品牌跳变；
+  - **本地异常、并发锁与协议补齐（`lib/chatgpt-web-image.mjs`、`python/image_worker.py`、`python/web_text_worker.py`、`gui/dashboard.html`、`gui/app.js`）**：`internal_error` 立即中止外层循环杜绝连环 `pip` 重试风暴；`reauthSlot` 合并原记录且按加锁快照释放彻底消除槽位泄漏，GUI 轮转策略页新增「单账号生图并发上限（1~4）」配置；补齐 `web_text_worker` `client_prepare_state` 对齐、生图 `role=tool` `system_error` 快速失败识别、复合天时分/下午时钟正则修正及前端 `0（待确认）` 显示。
+- **合并社区精选高价值补丁**：
+  - **Magpie Web / Docker 反代侧栏兼容（`gui/entry.js`、`lib/gui-service.mjs`）**：基于 `location.href` 解析相对 `magpie.service` 地址，服务端同时接受 `/` 与 `/ui`；
+  - **探活失败 5 分钟退避（`lib/pool-stats.mjs`、`lib/quota-sweep.mjs`）**：拆分 `quotaRefreshedAt`（成功时间）与 `quotaCheckedAt`（尝试时间），探活失败或待确认账号 5 分钟后自动重探而非跳过 2 小时；
+  - **上游 HTTP 403 持久化指数退避（`lib/pool-stats.mjs`、`lib/codex-pool.mjs`、`gui/app.js`）**：1 分钟起翻倍至 30 分钟冷却，自动排至队尾切其他代理号，成功或 429 即清零；
+  - **批量刷新抗断连与可选异步轮询（`lib/gui-service.mjs`）**：断开 HTTP 连接不再中止后台批量刷新，新增 `async: true`（202）与 `GET /api/accounts/refresh/status`；
+  - **独立轮转游标、`text_call` 日志与市场元数据（`lib/codex-pool.mjs`、`LICENSE`、`icon.svg`、`package.json`）**：生图/Codex 拆分独立轮转游标，记录 `text_call` 事件，补齐 MIT `LICENSE` 与自定义 SVG 插件图标。
 
 ### v0.8.4（双指纹链、终态死号隔离、生图并发与中断恢复及零成本模型目录）
 

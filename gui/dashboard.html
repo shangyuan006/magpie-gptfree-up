@@ -308,6 +308,12 @@
           <label class="inline-check"><input type="checkbox" id="respectPreferredSlot">
             <span>尊重 Magpie 的首选账号：在 Providers 里设为首选的那个账号优先</span></label>
         </div>
+        <div class="policy-grid">
+          <label class="proxy-label" for="accountConcurrency">
+            <span>单账号生图并发上限（1~4，默认 1，避免多图同时打穿同一免费号）</span>
+            <input id="accountConcurrency" type="number" min="1" max="4" step="1" value="1" inputmode="numeric">
+          </label>
+        </div>
         <p id="policyHint" class="muted tiny"></p>
 
         <div class="section-head with-top">

@@ -180,20 +180,21 @@ _RESET_AFTER_RE = re.compile(r"(\d+)\s*(天|小时|分钟|秒)\s*后(?:重置|�
 _RESET_UNIT_SECONDS = {"天": 86400, "小时": 3600, "分钟": 60, "秒": 1}
 _RESET_AFTER_COMPOUND_ZH_RE = re.compile(
     r"(?:(?:上限)?将在\s*)?"
-    r"(?:(?P<d>[0-9]{1,2})\s*天(?:\s*(?:零|又)?\s*(?P<dh>[0-9]{1,2})\s*(?:小时|钟头))?"
+    r"(?:(?P<d>[0-9]{1,2})\s*天(?:\s*(?:零|又)?\s*(?P<dh>[0-9]{1,2})\s*(?:小时|钟头))?(?:\s*(?:零|又)?\s*(?P<dm>[0-9]{1,2})\s*分钟?)?"
     r"|(?P<h>[0-9]{1,3})\s*(?:小时|钟头)(?:\s*(?:零|又)?\s*(?P<hm>[0-9]{1,3})\s*分钟?)?"
     r"|(?P<m>[0-9]{1,3})\s*分钟?)"
     r"\s*后(?:重置|恢复|可用|会有更多额度|再试)"
 )
 _RESET_AFTER_COMPOUND_EN_RE = re.compile(
-    r"(?:resets?|available|try\s+again|after)\s+(?:in\s+)?"
-    r"(?:(?P<d>[0-9]{1,2})\s*days?(?:\s*(?:and|,)?\s*(?P<dh>[0-9]{1,2})\s*(?:hours?|hrs?))?"
+    r"(?:resets?|available|try\s+again)\s+in\s+"
+    r"(?:(?P<d>[0-9]{1,2})\s*days?(?:\s*(?:and|,)?\s*(?P<dh>[0-9]{1,2})\s*(?:hours?|hrs?))?(?:\s*(?:and|,)?\s*(?P<dm>[0-9]{1,2})\s*(?:minutes?|mins?))?"
     r"|(?P<h>[0-9]{1,3})\s*(?:hours?|hrs?)(?:\s*(?:and|,)?\s*(?P<hm>[0-9]{1,3})\s*(?:minutes?|mins?))?"
-    r"|(?P<m>[0-9]{1,3})\s*(?:minutes?|mins?))",
+    r"|(?P<m>[0-9]{1,3})\s*(?:minutes?|mins?)"
+    r"|(?P<s>[0-9]{1,4})\s*(?:seconds?|secs?))",
     re.IGNORECASE,
 )
 _RESET_CLOCK_ZH_RE = re.compile(
-    r"(?:(今天|明天|后天)\s*)?([01]?\d|2[0-3]):([0-5]\d)\s*(?:后|之后)?\s*(?:会有更多额度|可用|重置|恢复|再试)"
+    r"(?<![0-9-])(?:(今天|明天|后天)\s*)?(?:(凌晨|早上|上午|中午|下午|晚上)\s*)?([01]?\d|2[0-3]):([0-5]\d)\s*(?:后|之后)?\s*(?:会有更多额度|可用|重置|恢复|再试)"
 )
 _SHANGHAI_TZ = timezone(timedelta(hours=8))
 
@@ -305,6 +306,7 @@ class ConversationState:
     tool_invoked: bool | None = None
     turn_use_case: str = ""
     interrupted: bool = False
+    tool_error: str = ""
 
 
 def _resolve_tls_verify() -> bool | str:
@@ -431,6 +433,8 @@ def _parse_reset_after_seconds(error_msg: str, *, now_dt: datetime | None = None
             total += int(zh_compound.group("d")) * 86400
             if zh_compound.group("dh"):
                 total += int(zh_compound.group("dh")) * 3600
+            if zh_compound.group("dm"):
+                total += int(zh_compound.group("dm")) * 60
         elif zh_compound.group("h"):
             total += int(zh_compound.group("h")) * 3600
             if zh_compound.group("hm"):
@@ -455,12 +459,16 @@ def _parse_reset_after_seconds(error_msg: str, *, now_dt: datetime | None = None
             total += int(en_compound.group("d")) * 86400
             if en_compound.group("dh"):
                 total += int(en_compound.group("dh")) * 3600
+            if en_compound.group("dm"):
+                total += int(en_compound.group("dm")) * 60
         elif en_compound.group("h"):
             total += int(en_compound.group("h")) * 3600
             if en_compound.group("hm"):
                 total += int(en_compound.group("hm")) * 60
         elif en_compound.group("m"):
             total += int(en_compound.group("m")) * 60
+        elif en_compound.group("s"):
+            total += int(en_compound.group("s"))
         if total > 0:
             return total
     en_match = _RESET_AFTER_EN_RE.search(text)
@@ -475,7 +483,16 @@ def _parse_reset_after_seconds(error_msg: str, *, now_dt: datetime | None = None
     clock_match = _RESET_CLOCK_ZH_RE.search(text)
     if clock_match:
         try:
-            day_word, hh, mm = clock_match.group(1), int(clock_match.group(2)), int(clock_match.group(3))
+            day_word, period_word, hh, mm = (
+                clock_match.group(1),
+                clock_match.group(2),
+                int(clock_match.group(3)),
+                int(clock_match.group(4)),
+            )
+            if period_word in ("下午", "晚上") and 1 <= hh <= 11:
+                hh += 12
+            elif period_word == "凌晨" and hh == 12:
+                hh = 0
             base = (now_dt.astimezone(_SHANGHAI_TZ) if now_dt is not None else datetime.now(_SHANGHAI_TZ))
             target = base.replace(hour=hh, minute=mm, second=0, microsecond=0)
             if day_word == "明天":
@@ -1076,6 +1093,26 @@ def _update_conversation_state(state: ConversationState, payload: str, event: di
             if isinstance(metadata.get("tool_invoked"), bool):
                 state.tool_invoked = metadata["tool_invoked"]
             state.turn_use_case = str(metadata.get("turn_use_case") or state.turn_use_case)
+    # Extract tool system_error / is_error messages so an immediate upstream
+    # tool failure does not poll for 150s because tool_invoked was already True.
+    for container in (event, value if isinstance(value, dict) else None):
+        if not isinstance(container, dict):
+            continue
+        msg = container.get("message")
+        if not isinstance(msg, dict):
+            continue
+        author = msg.get("author")
+        role = str(author.get("role") or "").strip().lower() if isinstance(author, dict) else ""
+        content = msg.get("content")
+        ctype = str(content.get("content_type") or "").strip().lower() if isinstance(content, dict) else ""
+        meta = msg.get("metadata")
+        is_err_meta = isinstance(meta, dict) and meta.get("is_error") is True
+        if role == "tool" and (ctype == "system_error" or is_err_meta):
+            err_text = _assistant_message_text(msg).strip()
+            if not err_text and isinstance(content, dict):
+                err_text = str(content.get("name") or content.get("text") or "").strip()
+            if err_text:
+                state.tool_error = err_text[:500]
 
 
 def _extract_image_reference_ids(payload: Any) -> tuple[list[str], list[str]]:
@@ -1636,11 +1673,15 @@ class OpenAIWebImageClient:
             payload["thinking_effort"] = self.thinking_effort
 
         path = "/backend-api/f/conversation"
+        curl_timeout = 300.0
+        if self.recovery_deadline is not None:
+            rem = self.recovery_deadline - time.monotonic() - _IMAGE_RESULT_RESERVE_SECS
+            curl_timeout = max(30.0, min(300.0, rem))
         response = self.session.post(
             self.base_url + path,
             headers=self._image_headers(path, requirements, conduit_token, "text/event-stream"),
             json=payload,
-            timeout=300,
+            timeout=curl_timeout,
             allow_redirects=False,
             stream=True,
         )
@@ -2152,7 +2193,11 @@ class OpenAIWebImageClient:
             )
             started_at = time.time()
             sse_resp = self._submit_image(final_prompt, references)
-            state = self._consume_image_sse(sse_resp, self.poll_timeout_secs)
+            sse_cap = self.poll_timeout_secs
+            if self.recovery_deadline is not None:
+                rem_sse = max(10.0, self.recovery_deadline - time.monotonic() - _IMAGE_RESULT_RESERVE_SECS)
+                sse_cap = min(sse_cap, rem_sse)
+            state = self._consume_image_sse(sse_resp, sse_cap)
 
             conversation_id = state.conversation_id
             file_ids = [x for x in state.file_ids if x != "file_upload"]
@@ -2164,6 +2209,18 @@ class OpenAIWebImageClient:
             # rotates to another account rather than aborting the request.
             if message and not file_ids and not sediment_ids and _is_quota_exhausted(message):
                 raise ImageQuotaExhaustedError(message, conversation_id)
+
+            if state.tool_error and not file_ids and not sediment_ids:
+                if _is_quota_exhausted(state.tool_error):
+                    raise ImageQuotaExhaustedError(state.tool_error, conversation_id)
+                if _is_content_policy_error(state.tool_error):
+                    raise ImageContentPolicyError(state.tool_error, conversation_id)
+                raise ImageWorkerError(
+                    _sanitize_error_text(state.tool_error),
+                    http_status=502,
+                    error_code="upstream_tool_error",
+                    conversation_id=conversation_id,
+                )
 
             if not file_ids and not sediment_ids and state.blocked:
                 detailed = self._get_detailed_task_error(conversation_id, wait_secs=min(1.0, self.settle_secs))

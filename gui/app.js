@@ -484,15 +484,42 @@
     return Number.isNaN(d.getTime()) ? "" : prefix + d.toLocaleString();
   }
   function quotaBadgeInfo(account) {
+    if (account.terminalError) {
+      return {
+        cls: "bad",
+        pillText: "已停用（" + account.terminalError + "）",
+        statusLabel: "已停用",
+        quotaCell: "停用",
+        title: "已被 OpenAI 停用（" + account.terminalError + "），可点「刷新」人工复核，或使用「清理失效账号」一键移除",
+      };
+    }
     const status = account.quotaStatus || (typeof account.imageQuota === "number"
       ? (account.imageQuota === 0 ? "limited" : "available")
       : (account.quotaError ? "error" : "unchecked"));
+    if (account.forbiddenActive) {
+      return {
+        cls: "warn",
+        pillText: "403 冷却中",
+        statusLabel: "403 冷却",
+        quotaCell: typeof account.imageQuota === "number" ? String(account.imageQuota) : "—",
+        title: account.forbiddenUntil ? formatTime(account.forbiddenUntil, "上游 403 退避至 ") : "上游 403 指数退避中，将自动切其他账号",
+      };
+    }
     if (status === "available") {
+      if (account.quotaUncertain) {
+        return {
+          cls: "warn",
+          pillText: "生图额度：0（待确认）",
+          statusLabel: "待确认",
+          quotaCell: "0（待确认）",
+          title: "本地计数已扣减至 0，尚未收到上游 429 或巡检确认，仍可调度或点刷新复核",
+        };
+      }
       return {
         cls: "good",
-        pillText: "生图额度：" + account.imageQuota,
+        pillText: "生图额度：" + (account.imageQuota === null ? "无上限" : account.imageQuota),
         statusLabel: "可用",
-        quotaCell: String(account.imageQuota),
+        quotaCell: account.imageQuota === null ? "无上限" : String(account.imageQuota),
         title: account.quotaCheckedAt ? formatTime(account.quotaCheckedAt, "检测于 ") : "上游返回的剩余生图额度",
       };
     }
@@ -1711,6 +1738,9 @@
     if ($("softCapValueLabel")) $("softCapValueLabel").textContent = softPct + "%";
     $("skipRateLimited").checked = settings.rotation.skipRateLimited;
     $("respectPreferredSlot").checked = settings.rotation.respectPreferredSlot;
+    if ($("accountConcurrency")) {
+      $("accountConcurrency").value = String(settings.rotation.accountConcurrency ?? 1);
+    }
     $("sweepEnabled").checked = settings.sweep.enabled;
     $("sweepPauseDuringImport").checked = settings.sweep.pauseDuringImport;
     $("sweepInterval").value = String(settings.sweep.intervalMinutes);
@@ -1744,6 +1774,7 @@
         softCapPercent: Number($("softCapPercent")?.value || 80),
         skipRateLimited: $("skipRateLimited").checked,
         respectPreferredSlot: $("respectPreferredSlot").checked,
+        accountConcurrency: Number($("accountConcurrency")?.value || 1),
       },
       sweep: {
         enabled: $("sweepEnabled").checked,
